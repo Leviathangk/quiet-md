@@ -64,6 +64,8 @@
 
 Headings, lists, to-dos, quotes, callouts, columns, tables with merged cells, code with syntax highlighting, LaTeX math, images, files and covers. Markdown shortcuts work as you type, and the `/` menu has everything else. Mention another note to link it; the other note lists its backlinks. Databases keep records with select, date, number, formula, lookup and link fields, in views you filter, sort and group; each cell of a Notes column is a real note. The … menu has Focus Mode and Typewriter Mode, ⌘⇧F turns on Paragraph Focus, and View › Zoom In enlarges the text alone.
 
+To paste just the text of a code snippet, use `⌘⇧V` on macOS or `Ctrl+Shift+V` on Windows and Linux. To type a single bracket, turn off **Settings › Editing › Auto-pair brackets and quotes**. **Settings › Appearance › First-line indent** changes how paragraphs look on screen and in print without adding spaces to your text.
+
 ### Draw
 
 <p align="center">
@@ -77,6 +79,8 @@ Boards are a whiteboard ported from Excalidraw: shapes, arrows that stay attache
 The sidebar groups your top-level folders, and the sort button at its top orders every folder's pages by manual order, title, date created, last modified, last visited or kind, while a folder can keep an order of its own. Open one and its page shows subfolders as stacks of their pages, and the list view sorts by any column. Add any folder on your computer with **Add Folder** and it is used where it is. Hold a note over a folder and it opens for you; folders go inside folders, pages and folders move between top-level folders, and every move can be undone. Pin notes to the top of the sidebar, search every title and line from the search icon or `⌘ J`, and find and replace within a note, with regular expressions if you like. Deleted notes wait in the Trash for as many days as you choose. A Markdown file opened on its own is edited in its own window, right where it is.
 
 ### Bring your notes
+
+To edit a single Markdown file in place on macOS, select it in Finder and choose **Open With › Quiet**. To make Quiet the default for that file type, choose **Get Info › Open with › Quiet › Change All**.
 
 Import from Another App… (in the File menu) finds your Obsidian, Logseq, iA Writer and Typora libraries and SiYuan workspaces on this computer and copies them in, leaving the originals alone. Obsidian `[[wikilinks]]` keep working: click one to open the note it points to. Later, drag Markdown files and folders onto a folder's page or straight into a sidebar folder. Notes go out again as Markdown or PDF, or straight to the printer.
 

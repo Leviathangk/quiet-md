@@ -612,11 +612,15 @@ impl SharedStore {
         self.each(|s| { let mut v = s.settings(); v.set_assets_beside(on); if let Err(e) = s.save_settings(&v) { out = Err(e) } });
         out
     }
+    /// Resolve only. Plain clipboard text doesn't need an attachment folder (#913).
+    pub fn assets_path_for(&self, id: &str) -> std::path::PathBuf {
+        self.0.try_borrow_mut().ok().and_then(|mut sh| sh.tops.store_of(id).map(|s| s.assets_dir_for(id))).unwrap_or_else(Store::assets_dir)
+    }
     /// Where page `id`'s new pictures and attachments go (`Store::assets_dir_for`), made; the
     /// top-level folder in front's `.assets/` when the page is not in a library (or the store is
     /// busy: never waited on here).
     pub fn assets_dir_for(&self, id: &str) -> std::path::PathBuf {
-        let d = self.0.try_borrow_mut().ok().and_then(|mut sh| sh.tops.store_of(id).map(|s| s.assets_dir_for(id))).unwrap_or_else(Store::assets_dir);
+        let d = self.assets_path_for(id);
         let _ = fdl_core::vfs::create_dir_all(&d);
         d
     }

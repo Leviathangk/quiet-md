@@ -2979,7 +2979,8 @@ impl Editor {
             None if !plain && internal.is_none() && rich_target => crate::clipboard::clipboard_html(item.as_ref()),
             None => None,
         };
-        let dir = self.files_dir(cx);
+        // The image writer makes the directory only after it validates the bytes.
+        let dir = cx.try_global::<crate::shared_store::SharedStore>().map_or_else(crate::store::Store::assets_dir, |s| s.assets_path_for(&self.doc_id));
         let html = html.filter(|_| !plain && rich_target).map(|h| {
             let mut b = keep(crate::paste::html_to_blocks(&h));
             super::image::localize_images_in(&dir, &mut b);

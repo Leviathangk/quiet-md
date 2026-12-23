@@ -485,7 +485,7 @@ impl Theme {
     /// Table header row / column fill.
     pub fn table_header() -> Hsla { c(0xf8f8f8) }
     /// Table grid lines.
-    pub fn table_line() -> Hsla { ca(craft::N1000, 0.09) }
+    pub fn table_line() -> Hsla { if dark() { Self::line_sheet() } else { ca(craft::N1000, 0.09) } }
     pub fn table_bar_hover() -> Hsla { c(craft::N350) }
     pub fn table_bar_selected() -> Hsla { c(craft::B200) }
     pub fn danger_bar() -> Hsla { c(craft::R350) }
@@ -782,6 +782,15 @@ mod linux_tests {
 #[cfg(test)]
 mod mark_tests {
     use super::*;
+    #[test]
+    fn table_grid_uses_the_stronger_divider_only_in_dark_mode() {
+        with_dark(true, || {
+            assert_eq!(Theme::table_line(), Theme::line_sheet());
+            assert!(Theme::table_line().a > Theme::line_border().a);
+        });
+        with_dark(false, || assert_eq!(Theme::table_line(), ca(craft::N1000, 0.09)));
+    }
+
     /// Dark highlights (Feishu's dark tokens): the page's ink reads on every one, each stands off the
     /// page — the light row too — the strong row is clearly deeper than the light one, the hues stay
     /// apart, a coloured run reads on its own tint, and the light look is untouched (12-07, 12-09).

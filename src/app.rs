@@ -750,8 +750,19 @@ impl Workspace {
                     // Returning from another app can leave the key dispatch path
                     // empty (or pointing at a dismissed field). Keep any live focus.
                     #[cfg(not(mobile))]
-                    if window.focused(cx).is_none_or(|f| !f.is_rendered(window)) && this.focus.is_rendered(window) {
-                        window.focus(&this.focus, cx);
+                    if window.focused(cx).is_none_or(|f| !f.is_rendered(window)) {
+                        if this.focus.is_rendered(window) {
+                            window.focus(&this.focus, cx);
+                        } else {
+                            // Activation can precede the first frame after restoring a window.
+                            // A field (including an IME client) focused in between takes priority.
+                            cx.on_next_frame(window, |this, window, cx| {
+                                if window.is_window_active() && this.focus.is_rendered(window)
+                                    && window.focused(cx).is_none_or(|f| !f.is_rendered(window)) {
+                                    window.focus(&this.focus, cx);
+                                }
+                            });
+                        }
                     }
                     crate::app::settings::reread(this, cx);
                     if let Some(id) = &this.current { crate::quick_note::used(id, cx); }

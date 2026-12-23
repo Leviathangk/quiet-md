@@ -1117,8 +1117,8 @@ impl Element for RichTextElement {
             {
                 return size(known.width.unwrap_or(if fit { p.width } else { px(0.) }), p.height);
             }
-            let indent = spec.first_line_indent && wrap_width.is_none_or(|w| w >= font_size * 3.);
-            let custom = indent || spacing != px(0.) || !eq_src.is_empty() || breaks.is_some() || justify || !code_spans.is_empty();
+            let indent = first_line_inset(spec.first_line_indent, font_size, wrap_width);
+            let custom = indent > px(0.) || spacing != px(0.) || !eq_src.is_empty() || breaks.is_some() || justify || !code_spans.is_empty();
             let mut lines = window
                 .text_system()
                 .shape_text(text.clone(), font_size, &runs, if custom { None } else { wrap_width }, None)
@@ -1153,7 +1153,7 @@ impl Element for RichTextElement {
                     break_line(&mut l, &rows);
                 } else if custom {
                     let edges: Vec<(usize, Pixels)> = code_spans.iter().flat_map(|r| [r.start, r.end]).filter(|&i| i >= start && i <= start + len).map(|i| (i - start, px(code_room))).collect();
-                    let inset = if indent && start == 0 && !line_eqs.iter().any(|e| e.display) { font_size * 2. } else { px(0.) };
+                    let inset = if start == 0 && !line_eqs.iter().any(|e| e.display) { indent } else { px(0.) };
                     adjust_line(&mut l, (spacing, inset), &line_eqs, start, wrap_width, justify, &edges);
                 }
                 let (ascent, descent) = metrics;
@@ -1418,6 +1418,7 @@ impl Element for RichTextElement {
                 window.paint_quad(fill(r, Theme::selection()));
             }
         }
+        let empty_inset = || first_line_inset(self.spec.first_line_indent, px(self.spec.size), Some(bounds.size.width));
         // Vim's block caret, under the glyphs so the character stays readable.
         if self.show_caret && self.block_caret && let Some(c) = self.caret {
             let next = fdl_core::editor::core::next_grapheme(&self.text.text, c);
@@ -1428,7 +1429,7 @@ impl Element for RichTextElement {
             let (x, y, w) = match rect {
                 Some(r) => (r.left(), r.top(), r.size.width),
                 None => {
-                    let p = if self.text.is_empty() { bounds.origin } else { layout.position_for(c) };
+                    let p = if self.text.is_empty() { point(bounds.left() + empty_inset(), bounds.top()) } else { layout.position_for(c) };
                     (p.x, p.y, px(self.spec.size * 0.55))
                 }
             };
@@ -1519,7 +1520,7 @@ impl Element for RichTextElement {
             } else { layout.position_for(range.start) };
             let h = px(self.spec.size * 1.18);
             let top = p.y + (lh - h) / 2.;
-            window.paint_quad(fill(Bounds::new(point(p.x, top), size(px(2.), h)), Theme::caret()).corner_radii(px(1.)));
+            window.paint_quad(fill(caret_bounds(p.x, top, h, window.scale_factor()), Theme::caret()).corner_radii(px(1.)));
         }
         if (self.show_caret || self.glide.is_some())
             && !self.block_caret
@@ -1527,7 +1528,7 @@ impl Element for RichTextElement {
         {
             let p = if self.text.is_empty() {
                 let dx = match self.align {
-                    Align::Left | Align::Justify => px(0.),
+                    Align::Left | Align::Justify => empty_inset(),
                     Align::Center => bounds.size.width / 2.,
                     Align::Right => bounds.size.width - px(2.),
                 };
@@ -1549,7 +1550,7 @@ impl Element for RichTextElement {
             // The caret: the accent, 2pt wide, the font's ascent + descent tall.
             let font_h = px(self.spec.size * 1.18);
             let top = p.y + (lh - font_h) / 2.;
-            window.paint_quad(fill(Bounds::new(point(p.x, top), size(px(2.), font_h)), Theme::caret()).corner_radii(px(1.)));
+            window.paint_quad(fill(caret_bounds(p.x, top, font_h, window.scale_factor()), Theme::caret()).corner_radii(px(1.)));
         }
     }
 }
@@ -2504,4 +2505,41 @@ fn without(r: Range<usize>, cut: &[Range<usize>]) -> Vec<Range<usize>> {
     }
     if at < r.end { out.push(at..r.end) }
     out
+}
+
+// A fresh paragraph has no glyph to anchor its caret to (#918).
+fn first_line_inset(enabled: bool, em: Pixels, width: Option<Pixels>) -> Pixels {
+    if enabled && width.is_none_or(|w| w >= em * 3.) { em * 2. } else { px(0.) }
+}
+
+// Snap the width separately: at 125% independently rounded edges alternate between 2 and 3 pixels.
+fn caret_bounds(x: Pixels, top: Pixels, height: Pixels, scale: f32) -> Bounds<Pixels> {
+    let snap = |p: Pixels| px((f32::from(p) * scale).round() / scale);
+    Bounds::new(point(snap(x), snap(top)), size(snap(px(2.)), snap(height)))
+}
+
+#[cfg(test)]
+mod caret_tests {
+    use super::{Pixels, px, caret_bounds};
+    #[test]
+    fn empty_paragraph_uses_the_same_two_em_inset_as_the_first_glyph() {
+        let inset = |on, w| super::first_line_inset(on, px(16.), Some(px(w)));
+        assert_eq!(inset(true, 500.), px(32.));
+        assert_eq!(inset(true, 48.), px(32.));
+        assert_eq!(inset(true, 47.), px(0.));
+        assert_eq!(inset(false, 500.), px(0.));
+    }
+
+    #[test]
+    fn caret_keeps_its_device_width_across_rows() {
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            for i in 0..100 {
+                let x = i as f32 / 10.;
+                let r = caret_bounds(px(x), px(x + 24.3), px(18.88), scale);
+                let device = |p: Pixels| (f32::from(p) * scale).round();
+                assert_eq!(device(r.right()) - device(r.left()), (2. * scale).round());
+                assert_eq!(device(r.bottom()) - device(r.top()), (18.88 * scale).round());
+            }
+        }
+    }
 }

@@ -311,7 +311,7 @@ pub struct Entry {
 }
 
 pub struct Store {
-    file_changes: Vec<std::sync::Weak<std::sync::Mutex<Vec<FileDelta>>>>,
+    file_changes: Vec<std::sync::Weak<std::sync::Mutex<file_history::Journal>>>,
     loaded: std::cell::RefCell<HashMap<String, String>>,
     /// Where each `loaded` text came from, when not read as the editor opened: `true` this
     /// library wrote it (a save), `false` taken in from outside (`refresh_external`). A save

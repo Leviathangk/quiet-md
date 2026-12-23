@@ -16,6 +16,10 @@ pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows",
 pub mod webkit;
 #[cfg(target_os = "macos")]
 mod pdf_links;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod anchors;
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod linux_links;
 
 pub enum Job {
     #[cfg_attr(not(any(target_os = "macos", target_os = "windows", target_os = "linux")), allow(dead_code))] // No backend elsewhere.

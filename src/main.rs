@@ -447,8 +447,7 @@ fn main() {
         let handoff = incoming.handoff();
         // Started at login while one runs (it was started by hand first): nothing to show.
         let nothing = if autostart::at_login() { single_instance::HERE } else { single_instance::SHOW };
-        if single_instance::hand_over(&if handoff.is_empty() { vec![nothing.into()] } else { handoff }) { return }
-        single_instance::listen();
+        if single_instance::start(&if handoff.is_empty() { vec![nothing.into()] } else { handoff }) { return }
     }
     // No single-instance guard: copies may share a library (builds tested
     // side by side; only files opened go to one running, `single_instance`).
