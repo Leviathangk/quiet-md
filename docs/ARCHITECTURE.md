@@ -95,7 +95,7 @@ A use against the layering that is meant, and that no hook would make simpler, i
 
 The app has no use up a layer and no cycle (`largest_cycle_app` is 1). The propagation cost has a ceiling of 20%: `--check` fails at or above it whatever the baseline.
 
-`python3 tools/dsm/dsm.py` prints the numbers (uses up a layer, the largest cycle in the app and in core, the propagation cost: how much of the code a change reaches on average) and the worst pairs; `--module app/x` lists what uses a module and what it uses; `--svg FILE` draws the matrix. `scripts/check.sh` (when Rust or the tool changed) and CI's quick job run `--check`, a ratchet against `tools/dsm/baseline.json`: the counts may only go down, and it names any new use up a layer. After lowering them, write the new baseline with `--update` in the same commit. The patterns that sort modules into layers are at the top of `dsm.py`: a new top-level module goes into one.
+`python3 tools/dsm/dsm.py` prints the numbers (uses up a layer, the largest cycle in the app and in core, the propagation cost: how much of the code a change reaches on average) and the worst pairs; `--module app/x` lists what uses a module and what it uses; `--svg FILE` draws the matrix. `scripts/check.sh` (when Rust or the tool changed) runs `--check`, a ratchet against `tools/dsm/baseline.json`: the counts may only go down, and it names any new use up a layer. After lowering them, write the new baseline with `--update` in the same commit. The patterns that sort modules into layers are at the top of `dsm.py`: a new top-level module goes into one.
 
 ## Editing flow
 
