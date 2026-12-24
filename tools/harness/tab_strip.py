@@ -23,7 +23,8 @@ from hlib import scratch_dir
 here = Path(__file__).resolve().parent
 work = scratch_dir("quiet-tabstrip-")
 W, H = 1200, 760
-STRIP_H = 48
+STRIP_H = 40
+MIDDLE = 24  # the traffic lights' line (HEADER_H / 2), the tabs' too
 X = 700  # a point over the strip's tabs (right of the sidebar)
 
 
@@ -134,7 +135,7 @@ for look, d in (("light", light), ("dark", dark)):
 for look in ("light", "dark"):
     zoom_flare(shots[f"two-{look}"], k, work / f"flare-{look}.png")
 
-# 0. the hover field sits in the strip's middle: as far from its foot as from its top
+# 0. the hover field sits on the traffic lights' line, as the tabs do
 for look, d in (("light", light), ("dark", dark)):
     im = Image.open(d / f"hover-{look}.png").convert("RGB"); px_ = im.load()
     bg = px_[im.width - int(3 * k), int(2 * k)]
@@ -143,9 +144,9 @@ for look, d in (("light", light), ("dark", dark)):
     x = next(x for x in range(int(200 * k), int(700 * k)) if px_[x, y] == bg)
     x = next(xx for xx in range(x, int(700 * k)) if px_[xx, y] != bg) + int(10 * k)
     rows = [yy for yy in range(0, int(STRIP_H * k)) if px_[x, yy] != bg]
-    top, bottom = rows[0], int(STRIP_H * k) - 1 - rows[-1]
-    print(f"{look}: hover field {rows[0] / k:.1f}–{(rows[-1] + 1) / k:.1f}pt of {STRIP_H}: {top / k:.1f}pt above, {bottom / k:.1f}pt below")
-    assert abs(top - bottom) <= 1, f"hover field off centre: {top}px above, {bottom}px below"
+    mid = (rows[0] + rows[-1] + 1) / 2 / k
+    print(f"{look}: hover field {rows[0] / k:.1f}–{(rows[-1] + 1) / k:.1f}pt of {STRIP_H}, its middle at {mid:.1f}")
+    assert abs(mid - MIDDLE) <= 0.5, f"hover field's middle at {mid}, not {MIDDLE}"
     im.crop((int(250 * k), 0, int(650 * k), int((STRIP_H + 4) * k))).resize((int(400 * k) * 3, int((STRIP_H + 4) * k) * 3), Image.NEAREST).save(work / f"hover-zoom-{look}.png")
 
 # 1. the strip is as tall with 30 tabs, and nothing under it moved

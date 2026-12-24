@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 /// The most closed tabs ⇧⌘T can bring back.
 pub(crate) const CLOSED_MAX: usize = 20;
 /// The strip's height, its tabs' widths and the narrowest a pane gets.
-pub const STRIP_H: f32 = crate::design::HEADER_H;
+pub const STRIP_H: f32 = 40.;
 /// Chrome's geometry (chrome/browser/ui/tabs/tab_style.cc, layout_constants.cc, 2026-12): a tab 256
 /// wide with its feet (`kTabWidth` 232 + 2 × 12), the face rounded 10 at the top
 /// (`GetTopCornerRadius`) and flaring 12 at the foot (`GetBottomCornerRadius`), neighbours overlapping
@@ -39,12 +39,15 @@ const TOP_R: f32 = 10.;
 /// How far each tab's slot runs under the one before: the feet of the tab in front reach into its
 /// neighbours' places, and two faces stand 6 apart.
 pub(crate) const OVERLAP: f32 = 2. * FLARE - 6.;
-/// The hover field and the tabs' contents keep this clear of the strip's foot.
-pub(crate) const FOOT: f32 = STRIP_TOP;
+/// The tabs' contents keep this clear of the strip's foot: none, so their middle is the face's and,
+/// with `STRIP_TOP`, the header's (`HEADER_H` / 2), where the traffic lights stand.
+pub(crate) const FOOT: f32 = STRIP_TOP + STRIP_H - crate::design::HEADER_H;
+/// The hover field inside a tab behind: this far in from the face's top and the strip's foot.
+pub(crate) const LIT_INSET: f32 = 3.;
 /// The strip's own top padding, above the tabs: with `STRIP_H` it puts their middle (and its "+"'s, the
 /// sidebar button's) on the header's, `HEADER_H` / 2, where the traffic lights and the sidebar's and a
 /// one-tab page's header stand (user report, 2026-12-15: under a strip they sat 6pt above the lights).
-pub(crate) const STRIP_TOP: f32 = 10.;
+pub(crate) const STRIP_TOP: f32 = 8.;
 /// How near either end of the tabs a dragged tab scrolls them, and how far each frame.
 pub(crate) const EDGE: f32 = 32.;
 pub(crate) const EDGE_STEP: f32 = 8.;
