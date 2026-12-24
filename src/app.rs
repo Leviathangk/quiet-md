@@ -228,6 +228,7 @@ fn menu_bar(markdown: bool) -> Vec<Menu> {
                 MenuItem::separator(),
                 // Opening a page leaves the sidebar's folders as they are (#556); this unfolds them to it.
                 MenuItem::action(tr("在侧栏中显示", "Reveal in Sidebar"), RevealInSidebar),
+                MenuItem::action(tr("切换双栏 / 三栏布局", "Toggle two / three columns"), crate::shell::ToggleLayout),
             ],
             disabled: false,
         },
@@ -261,6 +262,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-i", ImportDoc, None),
         KeyBinding::new("cmd-o", OpenFile, None),
         KeyBinding::new("cmd-shift-o", OpenFolder, None),
+        // ⌘⇧\: macOS reports the key as the shifted character, cmd-| (gpui_platform_macos events.rs:
+        // shift folds into a punctuation key), so that is the binding the keys and the 显示 menu go by;
+        // cmd-shift-\ where a platform reports it so
+        KeyBinding::new("cmd-|", crate::shell::ToggleLayout, None),
+        KeyBinding::new("cmd-shift-\\", crate::shell::ToggleLayout, None),
         KeyBinding::new("cmd-alt-b", ToggleSidebar, None),
         KeyBinding::new("cmd-\\", ToggleSidebar, None),
         KeyBinding::new("cmd-shift-b", RevealInSidebar, None),
@@ -521,6 +527,7 @@ pub struct Workspace {
     pub(crate) slide: Option<crate::sidebar_slide::Slide>,
     /// Dragged width (300 by default, 268 to min(800, window − 540)).
     pub sidebar_width: f32,
+    notes: session::three_pane::Notes,
     /// The resize handle is being dragged.
     pub sidebar_drag: bool,
     /// The sidebar was open at the last render: opening it in a narrow window
@@ -871,6 +878,7 @@ impl Workspace {
             sidebar_open: sidebar_open && !theme::compact(f32::from(window.viewport_size().width)),
             slide: None,
             sidebar_width,
+            notes: session::three_pane::Notes::new(settings.notes_width, cx),
             // a sidebar taken from the main window is already there: too narrow, it hides rather than widening the window (`render`)
             sidebar_was_open: quick && sidebar_open,
             drawer_from: None,
@@ -1801,9 +1809,11 @@ impl Workspace {
             cx.on_blur(&focus, window, |w, window, cx| w.finish_rename(true, window, cx)),
         ];
         self.rename = Some(Rename { id: id.to_string(), field, _subs: subs });
-        // The row may be hidden: show it in the sidebar.
-        self.sidebar_open = true;
-        self.reveal_in_tree(id, cx);
+        // The row may be hidden: show it in the sidebar, unless 三栏's column has it, where it is edited.
+        if !self.notes_shows(id) {
+            self.sidebar_open = true;
+            self.reveal_in_tree(id, cx);
+        }
         self.row_menu = None;
         cx.notify();
     }
@@ -2997,7 +3007,7 @@ impl Workspace {
         }
         // sliding (`sidebar_slide`): how much of it shows
         let slide = self.slide_out(window);
-        self.native_sidebar.sync(if (self.sidebar_open || slide.is_some()) && !crate::theme::fullscreen() { self.sidebar_w(window) * slide.unwrap_or(1.) } else { 0. }, window);
+        let glass = if (self.sidebar_open || slide.is_some()) && !crate::theme::fullscreen() { self.sidebar_w(window) * slide.unwrap_or(1.) } else { 0. };
         // The pane keeps its minimum beside the sidebar: opening the sidebar in
         // a narrow window widens the window rather than squeezing the note, and
         // narrowing the window below that (half-screen snapping) hides the
@@ -3044,6 +3054,11 @@ impl Workspace {
         if !crate::sidebar::drawer_stays(&mut self.drawer_from, drawer && self.sidebar_open, &(self.view, self.current.clone())) && drawer { self.sidebar_open = false; }
         // A phone's drawer is always the documents': 设置 lists its sections on its own page.
         let slide = slide.map(|out| crate::sidebar_slide::shift(self.sidebar_open, out, self.sidebar_w(window)));
+        let notes = self.render_notes(window, cx);
+        // The glass runs on under 三栏's middle column, which lays its own wash over it (`three_pane`).
+        self.native_sidebar.sync(if crate::theme::fullscreen() { 0. } else { glass + self.notes.width }, window);
+        let notes_handle = self.render_notes_handle(window, cx);
+        let notes_drag = self.render_notes_drag(window, cx);
         let sidebar = if self.sidebar_open || slide.is_some() { Some(if matches!(self.view, View::Settings | View::Trash) && !drawer { self.render_settings_sidebar(window, cx) } else { self.render_sidebar(window, cx) }) } else { None };
         let sidebar = sidebar.map(|s| if inset_top + inset_bottom + inset_sidebar_l > 0. { div().flex_none().h_full().pt(px(inset_top)).when(inset_sidebar_l > 0., |d| d.pl(px(inset_sidebar_l))).pb(px(if keyboard > 0. { 0. } else { inset_bottom })).child(s).into_any_element() } else { s });
         // A phone: over the note instead of beside it.
@@ -3163,7 +3178,12 @@ impl Workspace {
             crate::loading::note_layer(load, cover, crate::loading::t(cx), counts, line)
                 .on_drop(cx.listener(|w, paths: &ExternalPaths, window, cx| w.file_drop_paths(paths.paths().to_vec(), window, cx)))
         });
-        let note = crate::app::regions::part(div().id("note"), &self.parts.page, &self.focus).relative().flex_1().min_w_0().h_full().pt(px(inset_top)).when(inset_note_l > 0., |d| d.pl(px(inset_note_l))).when(inset_note_r > 0., |d| d.pr(px(inset_note_r))).flex().bg(page).shadow(crate::design::shadow::plane()).child(main)
+        let note = crate::app::regions::part(div().id("note"), &self.parts.page, &self.focus)
+            // a note from 三栏's column let go over the pages (`three_pane::drop_notes`)
+            .on_drop(cx.listener(|w, d: &session::three_pane::NoteDrag, window, cx| w.drop_notes(d, window, cx))).relative().flex_1().min_w_0().h_full().pt(px(inset_top)).when(inset_note_l > 0., |d| d.pl(px(inset_note_l))).when(inset_note_r > 0., |d| d.pr(px(inset_note_r))).flex().bg(page)
+            // 三栏: the note laid on the column as the column on the sidebar (`three_pane`); two columns as ever
+            .shadow(crate::design::shadow::plane())
+            .child(main)
             .when_some(swipe, |d, p| d.left(px(p * vw_now)))
             .when_some(slide, |d, x| d.left(px(x)))
             // A click on the page, the keys on the sidebar and nothing in the page taking them itself (its
@@ -3246,6 +3266,12 @@ impl Workspace {
             .on_action(cx.listener(|w, _: &crate::focus::ToggleFocus, window, cx| w.toggle_focus(window, cx)))
             .on_action(cx.listener(|w, _: &crate::regions::FocusNextPart, window, cx| w.focus_part(true, window, cx)))
             .on_action(cx.listener(|w, _: &crate::regions::FocusPrevPart, window, cx| w.focus_part(false, window, cx)))
+            .on_action(cx.listener(|w, _: &crate::shell::ToggleLayout, window, cx| {
+                if !cfg!(mobile) {
+                    if w.notes.focus.is_focused(window) { window.focus(&w.focus, cx); }
+                    w.set_pref(|p| p.three_pane = !p.three_pane, cx);
+                }
+            }))
             .on_action(cx.listener(|w, _: &ToggleSidebar, window, cx| {
                 // 专注模式 has no sidebar: asking for it leaves, with the sidebar shown
                 if w.focus_mode.on() { w.leave_focus(window, cx); w.set_sidebar(true, cx); return; }
@@ -3386,11 +3412,13 @@ impl Workspace {
                 .child(s)))
             // opening, the page isn't at the window's right edge yet: its colour there
             .when_some(slide.filter(|x| *x < 0.), |d, x| d.child(div().absolute().top_0().right_0().h_full().w(px(-x)).bg(page)))
+            .children(notes)
             .children(back_layer)
             .child(note)
             .child(nav_mouse)
             .children(drawer_el)
             .children(resize)
+            .children(notes_handle)
             // 专注模式: the caption buttons come and go with the top strip
             .children(crate::ui::window_controls(window).and_then(|c| if !self.focus_mode.on() { Some(c) } else { let o = self.focus_mode.opacity(); (o > 0.).then(|| c.opacity(o)) }))
             .children(row_menu)
@@ -3413,6 +3441,7 @@ impl Workspace {
             .children(import_apps)
             .children(search)
             .children(resize_overlay)
+            .children(notes_drag)
             .children(folder_drag_overlay)
             .when(self.file_history.busy || self.store.file_task_busy(), |d| d.child(deferred(div().id("file-history-pending").absolute().inset_0().occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

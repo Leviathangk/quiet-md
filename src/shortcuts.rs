@@ -461,6 +461,7 @@ pub(crate) fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "Minimize" => (0, "最小化窗口", "Minimize window"),
         "ToggleFullScreen" => (0, "进入 / 退出全屏", "Enter / exit full screen"),
         "OpenSettings" => (0, "打开设置", "Open Settings"),
+        "ToggleLayout" => (0, "切换双栏 / 三栏布局", "Toggle two / three columns"),
         "ToggleSidebar" => (0, "展开 / 收起侧栏", "Show / hide sidebar"),
         "RevealInSidebar" => (0, "在侧栏中显示", "Reveal in sidebar"),
         "CopyPath" => (1, "复制路径", "Copy path"),

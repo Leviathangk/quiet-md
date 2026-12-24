@@ -585,6 +585,9 @@ mod tests {
             ("app/web_state.rs", 2),
             // a phone's: one page, no tabs (a card held over a folder, 返回, the folder list)
             ("app/session/card_drag.rs", 1), ("app/cloud/mod.rs", 1),
+            // 三栏's column read through as Notes' list: the next note in the same tab, unless the tab
+            // is pinned or another shows it (then `open_in`)
+            ("app/session/three_pane.rs", 1),
             // a phone's page stack going back (‹, the edge swipe, the system's back)
             ("app/nav_history.rs", 1),
             // the release self-test: a folder hovered, a folder deleted while open

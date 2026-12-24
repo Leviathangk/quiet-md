@@ -912,7 +912,7 @@ impl Workspace {
             }
         }
         let f = self.tabs.focus;
-        self.tabs.corner.set(!self.sidebar_open && !strip && (!split || tl == f));
+        self.tabs.corner.set(self.lights_over_note() && !strip && (!split || tl == f));
         self.tabs.pane_w.set(widths.get(&f).copied().unwrap_or(total));
         behind
     }
@@ -923,7 +923,7 @@ impl Workspace {
         let mut st = self.tabs.panes[pi].tabs[ai].state.take()?;
         self.swap_tab(&mut st, cx);
         self.swap_anchors(pi);
-        self.tabs.corner.set(!self.sidebar_open && !strip && tl == p);
+        self.tabs.corner.set(self.lights_over_note() && !strip && tl == p);
         self.tabs.pane_w.set(w);
         self.settle_default(cx);
         let main = self.render_main(window, cx);
@@ -1027,7 +1027,7 @@ impl Workspace {
                 let t = w.tabs.panes[pi].clone_front();
                 if !w.activate_tab(t, window, cx) { cx.stop_propagation(); window.prevent_default(); }
             })))
-            .when(strip, |d| d.child(self.render_strip(p, !self.sidebar_open && tl == p, cx)))
+            .when(strip, |d| d.child(self.render_strip(p, self.lights_over_note() && tl == p, cx)))
             .child(body)
             .into_any_element()
     }
