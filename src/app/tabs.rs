@@ -291,9 +291,20 @@ impl Workspace {
         let Some((pi, ti)) = self.tabs.find(tab) else { return };
         if at == Some(tab) { return }
         let from_pane = self.tabs.panes[pi].id;
+        if self.tabs.pane_ix(to_pane).is_none() { return }
+        if from_pane == to_pane {
+            let pane = &mut self.tabs.panes[pi];
+            if pane.tabs.len() == 1 { return }
+            let active = pane.tabs[pane.active].id;
+            let t = pane.tabs.remove(ti);
+            pane.insert_at(t, at, Some(active));
+            self.tabs_changed(cx);
+            cx.notify();
+            return
+        }
         let was_front = self.tabs.front() == tab;
         // the pane left behind keeps a tab in front of it (the one in front of the window can't leave its pane empty-handed)
-        if from_pane != to_pane && was_front && !self.activate_tab(self.pane_front_after(pi, tab), window, cx) { return }
+        if was_front && !self.activate_tab(self.pane_front_after(pi, tab), window, cx) { return }
         let (pi, ti) = self.tabs.find(tab).unwrap_or((pi, ti));
         let src = &mut self.tabs.panes[pi];
         let src_active = src.tabs[src.active].id;
@@ -303,17 +314,8 @@ impl Workspace {
         let Some(di) = self.tabs.pane_ix(to_pane) else { return };
         let dst = &mut self.tabs.panes[di];
         let dst_active = dst.tabs.get(dst.active).map(|t| t.id);
-        let pinned = dst.pinned();
-        let mut at = at.and_then(|a| dst.tabs.iter().position(|t| t.id == a)).unwrap_or(dst.tabs.len());
-        let mut t = t;
-        // a tab lands among its own kind: dropped among the pinned ones it pins
-        t.pinned = if at < pinned { true } else if at > pinned { false } else { t.pinned };
-        if !t.pinned { at = at.max(pinned) }
-        let moved = t.id;
-        dst.tabs.insert(at, t);
-        dst.active = dst_active.and_then(|a| dst.tabs.iter().position(|t| t.id == a)).unwrap_or(at);
-        // dropped in another pane: it comes forward there
-        if from_pane != to_pane { self.activate_tab(moved, window, cx); }
+        dst.insert_at(t, at, dst_active);
+        self.activate_tab(tab, window, cx);
         self.tabs_changed(cx);
         cx.notify();
     }
@@ -431,13 +433,11 @@ impl Workspace {
         match n {
             SavedNode::Pane { tabs, active, focus: f } => {
                 let known = |w: &Self, t: &Option<String>| t.as_deref().is_none_or(|t| t == TRASH || w.entries.iter().any(|e| e.id == t));
-                let tabs: Vec<SavedTab> = tabs.into_iter().map(|mut t| { t.target = non_settings(t.target); t }).collect();
-                let active_target = tabs.get(active).map(|t| t.target.clone());
-                let tabs: Vec<SavedTab> = tabs.into_iter().filter(|t| known(self, &t.target)).collect();
+                let mut tabs: Vec<SavedTab> = tabs.into_iter().map(|mut t| { t.target = non_settings(t.target); t }).collect();
+                let active = crate::tabs::restore_selection(&mut tabs, active, |target| known(self, target));
                 if tabs.is_empty() { return None }
                 let base = panes.iter().flat_map(|p| p.tabs.iter().map(|t| t.id).chain([p.id])).max().unwrap_or(10) + 1;
                 let id = base;
-                let active = active_target.and_then(|a| tabs.iter().position(|t| t.target == a)).unwrap_or(0);
                 let tabs = tabs.into_iter().enumerate().map(|(i, t)| Tab { id: base + 1 + i as u64, pinned: t.pinned, state: Some(Box::new(TabState::new(t.target, cx))) }).collect();
                 if f { *focus = Some(id) }
                 panes.push(Pane { id, tabs, active, anchors: Anchors::default() });

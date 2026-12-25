@@ -148,6 +148,18 @@ pub struct Anchors { pub(crate) more: std::rc::Rc<std::cell::Cell<Option<Bounds<
 
 pub struct Pane { pub id: u64, pub tabs: Vec<Tab>, pub active: usize, pub(crate) anchors: Anchors }
 impl Pane {
+    // The live editor lives in the workspace, not in a parked tab. Follow its id even
+    // when the slot removed for this move was the active one (#927).
+    pub(crate) fn insert_at(&mut self, mut t: Tab, at: Option<u64>, dst_active: Option<u64>) {
+        let pinned = self.pinned();
+        let mut at = at.and_then(|a| self.tabs.iter().position(|t| t.id == a)).unwrap_or(self.tabs.len());
+        // a tab lands among its own kind: dropped among the pinned ones it pins
+        t.pinned = if at < pinned { true } else if at > pinned { false } else { t.pinned };
+        if !t.pinned { at = at.max(pinned) }
+        self.tabs.insert(at, t);
+        self.active = dst_active.and_then(|a| self.tabs.iter().position(|t| t.id == a)).unwrap_or(at);
+    }
+
     pub(crate) fn pinned(&self) -> usize { self.tabs.iter().take_while(|t| t.pinned).count() }
 }
 
@@ -356,6 +368,22 @@ pub(crate) enum SavedNode {
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct SavedTab { #[serde(default, skip_serializing_if = "Option::is_none")] pub(crate) target: Option<String>, #[serde(default, skip_serializing_if = "std::ops::Not::not")] pub(crate) pinned: bool }
 
+// Keep the actual selected tab, even if another tab shows the same document (#932).
+pub(crate) fn restore_selection(tabs: &mut Vec<SavedTab>, active: usize, known: impl Fn(&Option<String>) -> bool) -> usize {
+    let (mut original, mut kept, mut selected) = (0, 0, 0);
+    tabs.retain(|t| {
+        let keep = known(&t.target);
+        if keep {
+            if original == active { selected = kept; }
+            kept += 1;
+        }
+        original += 1;
+        keep
+    });
+    selected
+}
+
+
 thread_local! {
     /// The tab being dragged by its strip, until the button comes up: GPUI's drag stays inside its
     /// window, so a tab let go outside it is moved from here (`tab_drag_watch`).
@@ -536,6 +564,27 @@ pub(crate) fn drop_bar() -> Hsla { crate::design::color::muted_foreground() }
 #[cfg(test)]
 mod tests {
     use super::{Anchors, Axis, Landing, Layout, OpenIn, Pane, SETTINGS, SavedNode, SavedTab, TRASH, Tab, View, landing, non_settings, saved_target_of, target_of};
+
+    #[test]
+    fn restore_duplicate_tab_after_removing_missing_files() {
+        let mut tabs = ["missing", "same", "other", "same"].map(|id| SavedTab { target: Some(id.into()), pinned: false }).into_iter().collect::<Vec<_>>();
+        tabs[3].pinned = true;
+        let active = super::restore_selection(&mut tabs, 3, |id| id.as_deref() != Some("missing"));
+        assert_eq!(active, 2);
+        assert!(tabs[active].pinned);
+        assert_eq!(super::restore_selection(&mut tabs, 20, |_| true), 0);
+    }
+
+    #[test]
+    fn dragging_the_live_tab_keeps_its_editor_in_front() {
+        let mut p = Pane { id: 10, tabs: (1..=3).map(|id| Tab { id, pinned: false, state: None }).collect(), active: 0, anchors: Anchors::default() };
+        for (before, expected) in [(None, [2, 3, 1]), (Some(2), [1, 2, 3]), (Some(3), [2, 1, 3])] {
+            let tab = p.tabs.remove(p.active);
+            p.insert_at(tab, before, Some(1));
+            assert_eq!(p.tabs[p.active].id, 1);
+            assert_eq!(p.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), expected);
+        }
+    }
 
     /// A pinned tab keeps its page (社群 2026-12-16: a link or a search result replaced it): what
     /// it would show opens in a new tab beside it, or in the tab already showing it; anything
