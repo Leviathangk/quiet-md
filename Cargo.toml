@@ -91,7 +91,7 @@ gpui = { version = "=0.3.0", features = ["test-support"] }
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Equations (src/editor/math.rs) and Mermaid (src/mermaid.rs, fdl_core::diagram): the web
 # client fetches each as a module of its own the first time a page has one (crates/web-parts).
-katex-rs = { version = "0.3", default-features = false }
+katex-rs = { version = "0.4.1", default-features = false }
 fdl_core = { path = "crates/core", features = ["mermaid"] }
 # Cloud sync watches synced folders.
 notify = { version = "=8.2.1", default-features = false, features = ["macos_fsevent"] }
