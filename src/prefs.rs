@@ -186,7 +186,7 @@ pub struct Preferences {
     pub new_default: String,
     /// The type last created from the 新建 menu: "doc" or "markdown" (empty before any).
     pub last_new: String,
-    /// 网页搜索 engine: "baidu", "bing", "duckduckgo"; empty is Google.
+    /// 网页搜索 engine: "baidu", "bing", "duckduckgo", "kagi"; empty is Google.
     pub search_engine: String,
     /// 启动时打开: true shows the default folder's page; false returns to the
     /// document read last (#234). Named `start_home` in older files.
