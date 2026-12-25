@@ -4289,7 +4289,7 @@ impl Store {
             }
             group.push((id.clone(), root.clone()));
             // A name already taken in the 回收站 keeps this page (and only it) out.
-            match group.iter().find(|(k, _)| self.trash_path(k).fs_try_exists().unwrap_or(true)) {
+            match group.iter().find(|(k, _)| !self.trash_available(k, &self.trash_path(k))) {
                 Some((k, _)) => self.warnings.push(format!("回收站已存在同名文档，未覆盖：{k}")),
                 None => { items.extend(group); gone.push(id.clone()); }
             }
@@ -4299,6 +4299,25 @@ impl Store {
         if r.is_err() { gone.retain(|id| !self.index.contains_key(id)); }
         if forgot && (items.is_empty() || r.is_err()) && let Err(e) = self.save_index() { return (gone, Err(e)); }
         (gone, r)
+    }
+
+    /// A sync or interrupted restore can leave an unindexed duplicate (#905).
+    /// Never replace another revision, a folder, a link, or a recorded item.
+    fn trash_available(&self, id: &str, target: &Path) -> bool {
+        let existing = match target.fs_symlink_metadata() {
+            Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
+            Ok(m) => m,
+        };
+        if self.trash.contains_key(id) || !existing.is_file() || crate::vfs::is_dataless(target) { return false }
+        let from = self.path(id);
+        let Ok(source) = from.fs_symlink_metadata() else { return false };
+        if !source.is_file() || source.len() != existing.len() || crate::vfs::is_dataless(&from) { return false }
+        // Renaming over another hard link to the same inode may succeed but leave both names.
+        if let (Some(a), Some(b)) = (crate::file_ids::of(&from, &source), crate::file_ids::of(target, &existing))
+            && a.same_file(&b) { return false }
+        // Keep the ordinary conflict for large files rather than doubling them in memory.
+        let read = |p: &Path| crate::vfs::read_bounded(p, 16 * 1024 * 1024);
+        read(&from).is_ok_and(|bytes| read(target).is_ok_and(|copy| copy == bytes))
     }
 
     /// Put one entry in the 回收站: a document's file, or a folder with what is left in it.
@@ -4314,7 +4333,7 @@ impl Store {
         for (id, root) in items {
             anyhow::ensure!(safe_entry_id(id), BAD_ID);
             let target = self.trash_path(id);
-            anyhow::ensure!(!target.fs_try_exists()? && !targets.contains(&target), "回收站已存在同名文档，未覆盖：{id}");
+            anyhow::ensure!(self.trash_available(id, &target) && !targets.contains(&target), "回收站已存在同名文档，未覆盖：{id}");
             let meta = self.index.get(id).cloned().unwrap_or_default();
             let from = self.path(id);
             let link = (meta.folder.is_none() && links::is_link(&from)).then(|| { links::pin(&from); links::target(&from) }).flatten();
@@ -9009,6 +9028,33 @@ mod tests {
         assert_eq!(s.list_trash().len(), 11);
         assert!(!s.restore(&f).unwrap());
         assert_eq!(s.list().len(), 11);
+    }
+
+    #[test]
+    fn unindexed_duplicate_in_trash_does_not_block_deletion() {
+        let lib = Lib::new("trash-duplicate");
+        let mut s = lib.open();
+        let id = s.create_from(&doc("duplicate")).unwrap();
+        let bytes = crate::vfs::read(s.path(&id)).unwrap();
+        let trash = s.trash_path(&id);
+        crate::vfs::create_dir_all(s.trash_dir()).unwrap();
+        crate::vfs::write(&trash, vec![b'x'; bytes.len()]).unwrap();
+        assert!(s.delete(&id, None).is_err());
+        assert_eq!(crate::vfs::read(&trash).unwrap(), vec![b'x'; bytes.len()]);
+        #[cfg(unix)]
+        {
+            crate::vfs::remove_file(&trash).unwrap();
+            std::fs::hard_link(s.path(&id), &trash).unwrap();
+            assert!(s.delete(&id, None).is_err());
+            crate::vfs::remove_file(&trash).unwrap();
+        }
+        crate::vfs::write(&trash, &bytes).unwrap();
+        let (gone, result) = s.delete_many(&[(id.clone(), None)]);
+        result.unwrap();
+        assert_eq!(gone, std::slice::from_ref(&id));
+        assert_eq!(crate::vfs::read(&trash).unwrap(), bytes);
+        s.restore(&id).unwrap();
+        assert_eq!(crate::vfs::read(s.path(&id)).unwrap(), bytes);
     }
 
     /// One page that cannot go (its name is taken in the 回收站) stays, alone.
