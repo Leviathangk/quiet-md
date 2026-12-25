@@ -1024,11 +1024,11 @@ impl Workspace {
     /// Each top-level folder against the disk (`SharedStore::check_presence`): what was open in a
     /// folder that is gone closes unsaved-but-nothing-lost (it can't be written where it was), and
     /// the window shows the folders still there; a folder that came back is listed again.
-    pub(crate) fn check_folders(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn check_folders(&mut self, presence: &HashMap<std::path::PathBuf, bool>, cx: &mut Context<Self>) {
         if self.store.file_task_busy() || self.store.loading() || self.tree_writes_pending() { return }
         self.store.follow();
         self.tops_moved(cx);
-        let (lost, back) = self.store.check_presence();
+        let (lost, back) = self.store.check_presence(presence);
         if lost.is_empty() && back.is_empty() { return }
         // the store tells only the window asking: the others are told here
         self.presence_changed(&lost, &back, cx);
