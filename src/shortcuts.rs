@@ -212,6 +212,15 @@ mod tests {
         }
     }
     #[test]
+    fn focus_defaults_reset_without_relaxing_recording() {
+        for key in ["f6", "shift-f6"] {
+            let seq = super::sequence(key).unwrap();
+            assert!(super::valid_start(&seq[0], true));
+            assert!(!super::valid_start(&seq[0], false));
+        }
+        assert!(!super::valid_start(&super::sequence("j").unwrap()[0], false));
+    }
+    #[test]
     fn pc_search_and_read_mode_remain_window_bindings() {
         for (b, key) in [
             (KeyBinding::new("cmd-j", crate::shell::FocusSearch, None), "ctrl-j"),
@@ -647,15 +656,20 @@ pub(crate) fn conflicts(s: &Shortcuts, id: &str, key: &str) -> Vec<String> {
     }
     found
 }
+fn valid_start(first: &Keystroke, resetting: bool) -> bool {
+    let m = first.modifiers;
+    resetting || m.platform || m.control || m.alt
+}
+
 pub(crate) fn change(id: &str, key: Option<String>, cx: &mut App) -> anyhow::Result<()> {
     let s = cx.global::<Shortcuts>();
     let mut custom = s.custom.clone();
+    let resetting = key.is_none();
     let key = key.unwrap_or_else(|| default_key(s, id));
     let parsed = sequence(&key)?;
     if !parsed.is_empty() {
         anyhow::ensure!(parsed.len() <= if is_global(id) { 1 } else { 4 }, tr("应用快捷键最多四组，全局快捷键只支持一组", "Use up to four strokes, or one for a global shortcut"));
-        let m = parsed[0].modifiers;
-        anyhow::ensure!(m.platform || m.control || m.alt, first_group_hint());
+        anyhow::ensure!(valid_start(&parsed[0], resetting), first_group_hint());
         let global = s.custom.get("global").map(String::as_str).unwrap_or(GLOBAL_DEFAULT);
         if id != "global" {
             anyhow::ensure!(!overlaps(&parsed, &sequence(global)?), tr("与全局快速新建快捷键冲突，请先修改全局快捷键", "Change the global quick note shortcut first"));
