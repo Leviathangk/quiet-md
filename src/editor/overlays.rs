@@ -2087,25 +2087,29 @@ impl Editor {
         if whole {
             let label = if s.kind == CellSelKind::Cols { crate::l10n::text("删除列") } else { crate::l10n::text("删除行") };
             bar = bar.child(sep()).child(
-                Button::ghost("ttb-del")
-                    .sized(ButtonSize::Sm)
-                    .tip_above(label, None)
-                    .child(icon("bin", 16., if self.tables.danger { color::destructive() } else { color::foreground() }))
+                // the hover on an element around it: the button's own listener is its tooltip's
+                div().id("ttb-del-hover")
                     .on_hover(cx.listener(|e, hovered: &bool, _, cx| {
                         if e.tables.danger != *hovered {
                             e.tables.danger = *hovered;
                             cx.notify();
                         }
                     }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|e, _, window, cx| {
-                            cx.stop_propagation();
-                            e.menu = None;
-                            e.tables.danger = false;
-                            e.core.table_delete_selected();
-                            e.changed(window, cx);
-                        }),
+                    .child(
+                        Button::ghost("ttb-del")
+                            .sized(ButtonSize::Sm)
+                            .tip_above(label, None)
+                            .child(icon("bin", 16., if self.tables.danger { color::destructive() } else { color::foreground() }))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|e, _, window, cx| {
+                                    cx.stop_propagation();
+                                    e.menu = None;
+                                    e.tables.danger = false;
+                                    e.core.table_delete_selected();
+                                    e.changed(window, cx);
+                                }),
+                            ),
                     ),
             );
         }
