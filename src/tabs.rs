@@ -41,7 +41,7 @@ pub(crate) const FOOT: f32 = STRIP_TOP + STRIP_H - crate::design::HEADER_H;
 /// The strip's own top padding, above the tabs: with `STRIP_H` it puts their middle (and its "+"'s, the
 /// sidebar button's) on the header's, `HEADER_H` / 2, where the traffic lights and the sidebar's and a
 /// one-tab page's header stand (user report, 2026-12-15: under a strip they sat 6pt above the lights).
-pub(crate) const STRIP_TOP: f32 = 8.;
+pub(crate) const STRIP_TOP: f32 = 6.;
 /// How near either end of the tabs a dragged tab scrolls them, and how far each frame.
 pub(crate) const EDGE: f32 = 32.;
 pub(crate) const EDGE_STEP: f32 = 8.;
