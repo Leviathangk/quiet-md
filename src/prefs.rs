@@ -174,7 +174,7 @@ pub struct Preferences {
     pub appearance: String,
     /// The last version that opened this library (changelog.rs).
     pub seen_version: String,
-    /// The last version whose ready package a toast offered (update.rs): once per version.
+    /// The last version whose ready package the tray announced (update.rs): once per version.
     pub update_offered: String,
     /// 关闭窗口后在系统托盘中继续运行 (Windows, Linux; tray.rs).
     pub close_to_tray: bool,
