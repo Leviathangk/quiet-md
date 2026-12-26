@@ -216,6 +216,8 @@ pub struct Layout {
     pub(crate) split_bounds: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<Vec<bool>, Bounds<Pixels>>>>,
     /// The width of the pane being drawn, and after the frame the pane in front's (0: not drawn yet).
     pub pane_w: std::cell::Cell<f32>,
+    /// A pane behind is being drawn: it has no 卡片墙, which is the front one's.
+    pub(crate) parked: std::cell::Cell<bool>,
     /// The page's header owns the window's top-left corner this frame (the traffic lights and the
     /// sidebar's button, with the sidebar closed): false under a strip, or in a pane to the right.
     pub corner: std::cell::Cell<bool>,
@@ -275,7 +277,7 @@ pub(crate) struct StripScroll {
 impl Default for Layout {
     fn default() -> Self {
         Layout { panes: vec![Pane { id: 1, tabs: vec![Tab { id: 2, pinned: false, state: None }], active: 0, anchors: Anchors::default() }], root: Node::Leaf(1), focus: 1,
-            closed: vec![], next: 3, compact: Default::default(), menu: None, divider: None, drop: None, save_task: None, shown: None, split_bounds: Default::default(), pane_w: Default::default(), corner: std::cell::Cell::new(true),
+            closed: vec![], next: 3, compact: Default::default(), menu: None, divider: None, drop: None, save_task: None, shown: None, split_bounds: Default::default(), pane_w: Default::default(), parked: Default::default(), corner: std::cell::Cell::new(true),
             hovered: None, strips: Default::default(), edge: None, edge_task: None, doc_drop: None, window_closed: false, places: Default::default() }
     }
 }
@@ -418,13 +420,14 @@ pub use crate::shell::OpenIn;
 pub(crate) enum Landing { Front, Showing(u64), NewTab { front: bool }, Side, Window }
 
 /// Where `how` puts page `id`: the tabs drawn or not (a phone's width has one page), the tab in
-/// front pinned or not and what it shows, the tab already showing `id` if any.
-pub(crate) fn landing(how: OpenIn, tabs_on: bool, pinned: bool, front: Option<&str>, showing: Option<u64>, id: &str) -> Landing {
+/// front keeping its page or not (pinned, or 总是在新标签页打开文档) and what it shows, the tab
+/// already showing `id` if any. `jump`: a plain click goes to that one too, so a page is not open twice.
+pub(crate) fn landing(how: OpenIn, tabs_on: bool, pinned: bool, jump: bool, front: Option<&str>, showing: Option<u64>, id: &str) -> Landing {
     match how {
         OpenIn::Window => Landing::Window,
         _ if !tabs_on => Landing::Front,
         OpenIn::Here if pinned && front.is_some_and(|t| t != id) => showing.map_or(Landing::NewTab { front: true }, Landing::Showing),
-        OpenIn::Here => Landing::Front,
+        OpenIn::Here => showing.filter(|_| jump && front != Some(id)).map_or(Landing::Front, Landing::Showing),
         // a page a tab already shows brings that tab forward (Chrome's 切换到这个标签页)
         OpenIn::Tab | OpenIn::Behind => showing.map_or(Landing::NewTab { front: how == OpenIn::Tab }, Landing::Showing),
         OpenIn::Side => Landing::Side,
@@ -564,7 +567,7 @@ mod tests {
     /// else it may still show itself (its own page again, the empty page it started on).
     #[test]
     fn a_pinned_tab_keeps_its_page() {
-        let open = |how, pinned, front: Option<&str>, showing| landing(how, true, pinned, front, showing, "b");
+        let open = |how, pinned, front: Option<&str>, showing| landing(how, true, pinned, true, front, showing, "b");
         assert_eq!(open(OpenIn::Here, false, Some("a"), None), Landing::Front);
         assert_eq!(open(OpenIn::Here, true, Some("a"), None), Landing::NewTab { front: true });
         assert_eq!(open(OpenIn::Here, true, Some("a"), Some(7)), Landing::Showing(7), "the tab already on it comes forward");
@@ -573,12 +576,22 @@ mod tests {
         assert_eq!(open(OpenIn::Here, true, Some(SETTINGS), None), Landing::NewTab { front: true }, "设置 over a pinned page");
     }
 
+    /// A plain click on a page open in another tab goes there; back and forward stay in their own tab.
+    #[test]
+    fn a_page_already_open_is_not_opened_twice() {
+        let open = |jump, front, showing| landing(OpenIn::Here, true, false, jump, front, showing, "b");
+        assert_eq!(open(true, Some("a"), Some(7)), Landing::Showing(7));
+        assert_eq!(open(true, Some("a"), None), Landing::Front);
+        assert_eq!(open(true, Some("b"), Some(1)), Landing::Front, "its own page");
+        assert_eq!(open(false, Some("a"), Some(7)), Landing::Front, "back and forward");
+    }
+
     /// ⌘-click and a middle click leave a new tab behind, 在新标签页中打开 brings it forward, a tab
     /// already on the page comes forward instead (Chrome's 切换到这个标签页); 在右侧打开 and
     /// 在新窗口中打开 do what they say; with no tabs drawn (a phone) everything opens in place but a window.
     #[test]
     fn held_keys_and_menu_items_pick_the_tab() {
-        let open = |how, showing| landing(how, true, false, Some("a"), showing, "b");
+        let open = |how, showing| landing(how, true, false, true, Some("a"), showing, "b");
         assert_eq!(open(OpenIn::Behind, None), Landing::NewTab { front: false });
         assert_eq!(open(OpenIn::Tab, None), Landing::NewTab { front: true });
         assert_eq!(open(OpenIn::Tab, Some(3)), Landing::Showing(3));
@@ -586,9 +599,9 @@ mod tests {
         assert_eq!(open(OpenIn::Side, None), Landing::Side);
         assert_eq!(open(OpenIn::Window, None), Landing::Window);
         for how in [OpenIn::Here, OpenIn::Tab, OpenIn::Behind, OpenIn::Side] {
-            assert_eq!(landing(how, false, true, Some("a"), None, "b"), Landing::Front, "{how:?} without tabs");
+            assert_eq!(landing(how, false, true, true, Some("a"), Some(3), "b"), Landing::Front, "{how:?} without tabs");
         }
-        assert_eq!(landing(OpenIn::Window, false, false, None, None, "b"), Landing::Window);
+        assert_eq!(landing(OpenIn::Window, false, false, true, None, None, "b"), Landing::Window);
         assert_eq!(OpenIn::held(true), OpenIn::Behind);
         assert_eq!(OpenIn::held(false), OpenIn::Here);
     }

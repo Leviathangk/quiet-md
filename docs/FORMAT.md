@@ -184,6 +184,8 @@ In FORMAT 4 keys are relative paths. Folder keys end in a slash (e.g. `"Work/"`)
 | `reading` | Reading mode | false |
 | `info` | Document information line, `{hidden, created, modified}` | Show modification time only |
 | `refs_hidden` | Hide references | false |
+| `wall` | A folder of cards (卡片笔记夹): its Markdown files are shown as cards | false |
+| `gallery` | A folder shown as a gallery (图库) of the pictures in it: `true` / `false` as chosen | Worked out: a gallery when it holds pictures alone (no notes, no PDF) |
 | `kept` | A folder emptied in Quiet: shown while empty (see What a folder shows) | false |
 
 The path supplies the parent folder, name and Markdown status. Deleting the index preserves content, structure and links but loses metadata such as pins and manual order. New fields must use `#[serde(default)]` and be omitted when they hold their default value.

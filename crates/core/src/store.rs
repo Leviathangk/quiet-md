@@ -103,6 +103,17 @@ pub struct Meta {
     /// 隐藏引用列表 (the "…" menu's 显示引用列表 switch off).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refs_hidden: bool,
+    /// 卡片墙: a folder shown as a wall of its Markdown files (`card_wall`); an older build shows the folder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wall: bool,
+    /// 图库: a folder that holds pictures and shows them. `Some(true)`: made or turned into one;
+    /// `Some(false)`: turned back into a folder; unset, one with pictures and nothing else is
+    /// (`pictures`, `is_gallery`). An older build shows the folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gallery: Option<bool>,
+    /// A folder holding pictures of its own (none a document's) and nothing listed: found by `list`, never written.
+    #[serde(skip)]
+    pub pictures: bool,
     /// A folder emptied here (what was in it moved or deleted in Quiet): shown
     /// while empty, as one made here is, and as the Finder shows it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -162,6 +173,8 @@ pub struct Meta {
 }
 
 impl Meta {
+    /// 图库: made one, or a folder with pictures and nothing else in it.
+    pub fn is_gallery(&self) -> bool { self.folder.is_some() && !self.wall && self.gallery.unwrap_or(self.pictures) }
     /// 本机文件: outside the library's tree.
     pub fn local(&self) -> bool { self.path.is_some() }
     /// A 本机文件 that is a page's attachment (`.assets/files/…` of a library), opened in a
@@ -202,7 +215,7 @@ impl Default for Meta {
             folder: None, top_order: None, created: 0, modified: 0, pinned: false, pin_order: None, pinned_at: 0, folder_pinned: false, opened: 0,
             width: None, catalogue_closed: true,
             parent: None, order: 0, starred: 0, reading: false, locked: false,
-            info: InfoRow::default(), refs_hidden: false, kept: false, table_widths: vec![], table_nowrap: vec![], table_merges: vec![], table_merge_keys: vec![], folds: vec![], wraps: vec![], unwraps: vec![], code_captions: vec![], feishu: None,
+            info: InfoRow::default(), refs_hidden: false, wall: false, gallery: None, pictures: false, kept: false, table_widths: vec![], table_nowrap: vec![], table_merges: vec![], table_merge_keys: vec![], folds: vec![], wraps: vec![], unwraps: vec![], code_captions: vec![], feishu: None,
             markdown: false, path: None, name: None, rel: String::new(), kind: DocKind::Doc,
         }
     }
@@ -755,6 +768,10 @@ struct Attached {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     refs_hidden: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    wall: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gallery: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     kept: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     table_widths: Vec<Vec<f32>>,
@@ -781,13 +798,13 @@ type DiskIndex = BTreeMap<String, Attached>;
 impl Attached {
     fn of(id: &str, m: &Meta) -> Self {
         Attached { id: id.to_string(), created: m.created, modified: m.modified, pinned: m.pinned, starred: 0, pin_order: m.pin_order.clone(), pinned_at: m.pinned_at, folder_pinned: m.folder_pinned, order: m.order, top_order: m.top_order,
-            width: m.width, catalogue_closed: m.catalogue_closed, reading: m.reading, locked: m.locked, info: m.info, refs_hidden: m.refs_hidden, kept: m.kept, table_widths: m.table_widths.clone(), table_nowrap: m.table_nowrap.clone(), table_merges: m.table_merges.clone(), table_merge_keys: m.table_merge_keys.clone(), folds: m.folds.clone(), wraps: m.wraps.clone(), unwraps: m.unwraps.clone(), code_captions: m.code_captions.clone(), feishu: m.feishu.clone() }
+            width: m.width, catalogue_closed: m.catalogue_closed, reading: m.reading, locked: m.locked, info: m.info, refs_hidden: m.refs_hidden, wall: m.wall, gallery: m.gallery, kept: m.kept, table_widths: m.table_widths.clone(), table_nowrap: m.table_nowrap.clone(), table_merges: m.table_merges.clone(), table_merge_keys: m.table_merge_keys.clone(), folds: m.folds.clone(), wraps: m.wraps.clone(), unwraps: m.unwraps.clone(), code_captions: m.code_captions.clone(), feishu: m.feishu.clone() }
     }
     /// `starred` is read (`take_star`), and `of` writes it no more: saving drops it from the disk.
     fn meta(&self) -> Meta {
         Meta { created: self.created, modified: self.modified, pinned: self.pinned || self.starred > 0, pin_order: self.pin_order.clone(),
             pinned_at: if self.pinned_at > 0 || self.pinned { self.pinned_at } else { self.starred }, folder_pinned: self.folder_pinned, order: self.order, top_order: self.top_order,
-            width: self.width, catalogue_closed: self.catalogue_closed, reading: self.reading, locked: self.locked, info: self.info, refs_hidden: self.refs_hidden, kept: self.kept, table_widths: self.table_widths.clone(), table_nowrap: self.table_nowrap.clone(), table_merges: self.table_merges.clone(), table_merge_keys: self.table_merge_keys.clone(), folds: self.folds.clone(), wraps: self.wraps.clone(), unwraps: self.unwraps.clone(), code_captions: self.code_captions.clone(), feishu: self.feishu.clone(), ..Default::default() }
+            width: self.width, catalogue_closed: self.catalogue_closed, reading: self.reading, locked: self.locked, info: self.info, refs_hidden: self.refs_hidden, wall: self.wall, gallery: self.gallery, kept: self.kept, table_widths: self.table_widths.clone(), table_nowrap: self.table_nowrap.clone(), table_merges: self.table_merges.clone(), table_merge_keys: self.table_merge_keys.clone(), folds: self.folds.clone(), wraps: self.wraps.clone(), unwraps: self.unwraps.clone(), code_captions: self.code_captions.clone(), feishu: self.feishu.clone(), ..Default::default() }
     }
 }
 
@@ -1375,8 +1392,7 @@ impl Store {
     pub fn remove_unused_assets(root: &Path, names: &[String]) -> usize {
         use crate::time::{civil, days_from_civil};
         let from = crate::library_paths::assets_in(root);
-        let internal = if crate::library_paths::flat_at(root) { root.to_path_buf() } else { root.join(INTERNAL) };
-        let gone = internal.join("removed-assets");
+        let gone = Self::removed_in(root);
         let (y, m, d, ..) = civil(now());
         let today = days_from_civil(y, m, d);
         if let Ok(rd) = crate::vfs::read_dir(&gone) {
@@ -1425,6 +1441,16 @@ impl Store {
             }
         }
         moved
+    }
+
+    fn removed_in(root: &Path) -> PathBuf {
+        if crate::library_paths::flat_at(root) { root.join("removed-assets") } else { root.join(INTERNAL).join("removed-assets") }
+    }
+
+    /// Where the pictures taken out of a 图库 today go: `remove_unused_assets`' folder for the day, cleared as it is.
+    pub fn removed_today(root: &Path) -> PathBuf {
+        let (y, m, d, ..) = crate::time::civil(now());
+        Self::removed_in(root).join(format!("{y:04}-{m:02}-{d:02}"))
     }
 
     /// Whether `dir` holds a library, of this layout or an older one.
@@ -3340,6 +3366,8 @@ impl Store {
         }
         // A folder of pictures or PDFs shows too (a folder page opens pictures as a 瀑布流), and so do the folders it is
         // in, unless every one in it is a document's or it is where the vault keeps attachments.
+        // One of pictures alone, no PDF among them, is a gallery.
+        let mut galleries: HashSet<String> = HashSet::new();
         if !found.pictured.is_empty() {
             let used = self.pictures_used();
             let attach = self.top_dir.join(".obsidian").fs_is_dir().then(|| crate::markdown::Attach::of(&self.top_dir));
@@ -3350,6 +3378,7 @@ impl Store {
                 let mut up = d.as_str();
                 loop { keys.insert(format!("{up}/")); match up.rsplit_once('/') { Some((p, _)) => up = p, None => break } }
             }
+            galleries = found.pictured.iter().filter(|(d, pics)| shown.contains(d) && !pics.iter().any(|p| is_pdf_name(p))).map(|(d, _)| d.clone()).collect();
             found.empty.retain(|d| !keys.contains(&format!("{d}/")));
         }
         // A PDF is listed where its folder shows; one in a folder of attachments stays out with it.
@@ -3477,7 +3506,9 @@ impl Store {
             let p = self.abs(&meta.rel);
             if let Some(f) = crate::vfs::metadata(&p).ok().and_then(|md| crate::file_ids::look(self.inodes.get(id), &meta.rel, &p, &md)) { inodes.insert(id.clone(), f); }
             let title = meta.folder.clone().unwrap_or_default();
-            out.push(Entry { id: id.clone(), meta: meta.clone(), title, icon: None, body: Default::default(), props: None, reminders: vec![], links: vec![], note: None, top: String::new(), tags: vec![], aliases: vec![] });
+            // worked out for the list alone: in the index it would read as a change
+            let meta = Meta { pictures: galleries.contains(&meta.rel), ..meta.clone() };
+            out.push(Entry { id: id.clone(), meta, title, icon: None, body: Default::default(), props: None, reminders: vec![], links: vec![], note: None, top: String::new(), tags: vec![], aliases: vec![] });
         }
         if inodes != self.inodes { self.inodes = inodes; self.inodes_due.set(true); }
         self.save_inodes();
@@ -10202,6 +10233,38 @@ mod tests {
         let folders: HashSet<String> = s.list().iter().filter(|e| e.meta.folder.is_some()).map(|e| e.meta.rel.clone()).collect();
         for shown in ["Shoots", "Shoots/2026", "Notes", "Mixed"] { assert!(folders.contains(shown), "{shown} shows: {folders:?}"); }
         for hidden in ["Notes/img", "attachments", "Code", "Code/src"] { assert!(!folders.contains(hidden), "{hidden} does not show: {folders:?}"); }
+    }
+
+    /// A folder of pictures alone is a 图库 without being marked, one with notes too isn't; a mark
+    /// says otherwise either way, is kept on disk, and what is only worked out never is.
+    #[test]
+    fn a_folder_of_pictures_alone_is_a_gallery_until_marked_otherwise() {
+        let lib = Lib::new("gallery-kind");
+        let w = |rel: &str| { let p = lib.0.join(rel); crate::vfs::create_dir_all(p.parent().unwrap()).unwrap(); crate::vfs::write(p, "x").unwrap(); };
+        w("Photos/a.jpg");
+        w("Mixed/a.jpg");
+        w("Mixed/Note.md");
+        w("Papers/a.pdf");
+        w("Scans/a.jpg");
+        w("Scans/b.pdf");
+        let mut s = lib.open();
+        let row = |s: &mut Store, rel: &str| s.list().into_iter().find(|e| e.meta.rel == rel).unwrap();
+        assert!(row(&mut s, "Photos").meta.is_gallery());
+        assert!(!row(&mut s, "Mixed").meta.is_gallery());
+        // a PDF is a page, not a picture
+        assert!(!row(&mut s, "Papers").meta.is_gallery());
+        assert!(!row(&mut s, "Scans").meta.is_gallery());
+        // a note put in from outside: no longer pictures alone
+        w("Photos/Note.md");
+        assert!(!row(&mut s, "Photos").meta.is_gallery());
+        crate::vfs::remove_file(lib.0.join("Photos/Note.md")).unwrap();
+        let (photos, mixed) = (row(&mut s, "Photos").id, row(&mut s, "Mixed").id);
+        s.update_meta(&photos, |m| m.gallery = Some(false)).unwrap();
+        s.update_meta(&mixed, |m| m.gallery = Some(true)).unwrap();
+        drop(s);
+        let mut s = lib.open();
+        assert!(!row(&mut s, "Photos").meta.is_gallery());
+        assert!(row(&mut s, "Mixed").meta.is_gallery());
     }
 
     /// `![[…]]` embeds of a page follow it as `[[…]]` links do; a vault set not to

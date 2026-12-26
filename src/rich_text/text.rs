@@ -883,7 +883,7 @@ pub fn build_runs(
     let mut runs = vec![];
     let ascii = text.text.is_ascii();
     let chinese_quotes = if !ascii && text.text.chars().any(is_quote) { cjk_quotes(&text.text) } else { vec![] };
-    // `#标签` in the link colour (a click searches for it); in page text, not code or a field
+    // `#标签` in the link colour, grey on a card (a click searches for it); in page text, not code or a field
     let tags: Vec<Range<usize>> = if spec.mono || !spec.doc_font { vec![] } else { fdl_core::props::tag_spans(&text.text).into_iter().map(|(r, _)| r).collect() };
     // Both the text runs and their cuts advance in byte order. Keep the
     // first live token, including across cuts inside a string or comment.
@@ -922,7 +922,7 @@ pub fn build_runs(
                 continue;
             }
             let mut color = span_color(spec, m);
-            if !m.code && m.link.is_none() && tags.iter().any(|t| t.start <= a && b <= t.end) { color = Theme::link(); }
+            if !m.code && m.link.is_none() && tags.iter().any(|t| t.start <= a && b <= t.end) { color = if crate::themes::on_card() { Theme::text_caption() } else { Theme::link() }; }
             let mut hl_italic = false;
             while tokens.first().is_some_and(|(r, _, _)| r.end <= a) {
                 tokens = &tokens[1..];

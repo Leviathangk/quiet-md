@@ -2,7 +2,7 @@
 //! which menu a row's "…" or right click opens (a top-level folder's, a folder's, a page's), what it
 //! shows of the page, and what its rows ask done; the checked rows copied, moved or deleted.
 use crate::app::{Confirm, Workspace};
-use crate::sidebar_tree::row_menu::{BatchAct, DocAct, DocMenu, OnBatch, OnDoc, batch_menu, doc_menu};
+use crate::sidebar_tree::row_menu::{BatchAct, DocAct, DocMenu, OnBatch, OnDoc, batch_menu, card_menu, doc_menu};
 use gpui::*;
 use std::rc::Rc;
 
@@ -25,6 +25,11 @@ impl Workspace {
         }
         // 在文件夹内置顶 is the row's own (a folder with a 正文 pins the folder)
         let (in_folder, folder_pinned) = self.entries.iter().find(|e| e.id == m.id).map_or((false, false), |e| (e.meta.parent.is_some(), e.meta.folder_pinned));
+        if m.from.is_none() && self.on_wall(&m.id) {
+            let id = m.id.clone();
+            let to: OnDoc = Rc::new(move |a, window, cx| { let _ = ws.update(cx, |w, cx| w.doc_row_act(&id, &id, a, window, cx)); });
+            return vec![card_menu(m.pos, m.corner, &to)]
+        }
         let info = DocMenu {
             pos: m.pos, corner: m.corner, pointer: m.from.is_none(), sub: m.sub, child, pinned, in_folder, folder_pinned,
             template: crate::templates::can_save_as(&self.entries, &doc),

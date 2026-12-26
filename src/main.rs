@@ -164,6 +164,7 @@ mod sidebar_drag;
 mod sidebar_tree;
 mod sidebar_drop;
 mod folder_card;
+mod card_wall;
 mod folders;
 mod folder_tops;
 mod file_history;

@@ -69,9 +69,14 @@ impl Workspace {
         let now = self.target_now();
         // History belongs to this tab, even when another tab shows its destination.
         let history = how == OpenIn::Here && self.nav.going.as_ref().is_some_and(|(_, to)| to == &id);
+        let is = |id: &str, folder: bool| self.entries.iter().any(|e| e.id == id && e.meta.folder.is_some() == folder);
+        // 总是在新标签页打开文档: a document comes up in one of its own and is not replaced by a folder;
+        // going from folder to folder stays in the one tab
         let keeps = self.tabs.front_pinned() || (!history && crate::prefs::prefs().new_tab
-            && self.entries.iter().any(|e| e.id == id && e.meta.folder.is_none()));
-        let to = landing(how, self.tabs_on(), keeps, now.as_deref(), self.tab_showing(&id), &id);
+            && (is(&id, false) || now.as_deref().is_some_and(|n| is(n, false))));
+        // a page just deleted leaves its tab to what comes next
+        let gone = now.as_deref().is_some_and(|n| ![crate::tabs::SETTINGS, crate::tabs::TRASH].contains(&n) && !is(n, true) && !is(n, false));
+        let to = landing(how, self.tabs_on(), keeps, !history && !gone, now.as_deref(), self.tab_showing(&id), &id);
         match to {
             Landing::Front => {
                 crate::crash::crumb("open", match self.store.kind(&id) { crate::doc_kind::DocKind::Board => "board", crate::doc_kind::DocKind::Table => "table", crate::doc_kind::DocKind::Doc => "doc" });
@@ -485,7 +490,7 @@ impl Workspace {
         let entry = |id: &str| self.entries.iter().find(|e| e.id == id);
         let page = |id: &str| -> (SharedString, Glyph) {
             match entry(id) {
-                Some(e) if e.meta.folder.is_some() || crate::shared_store::top_of_row(id).is_some() => (crate::l10n::display_title(&e.title).into(), Glyph::Icon("folder")),
+                Some(e) if e.meta.folder.is_some() || crate::shared_store::top_of_row(id).is_some() => (crate::l10n::display_title(&e.title).into(), Glyph::Icon(crate::search::folder_glyph(&e.meta))),
                 Some(e) => {
                     let glyph = match &e.icon { Some(em) if !e.meta.named_by_file() => Glyph::Emoji(em.clone()), _ => Glyph::Icon(crate::search::file_glyph(&e.meta)) };
                     (crate::l10n::display_title(&e.title).into(), glyph)
@@ -922,7 +927,9 @@ impl Workspace {
         self.tabs.corner.set(self.lights_over_note() && !strip && tl == p);
         self.tabs.pane_w.set(w);
         self.settle_default(cx);
+        self.tabs.parked.set(true);
         let main = self.render_main(window, cx);
+        self.tabs.parked.set(false);
         let el = self.pane_shell(p, main, strip, tl, window, cx);
         self.swap_anchors(pi);
         self.swap_tab(&mut st, cx);

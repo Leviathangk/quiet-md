@@ -195,6 +195,7 @@ impl Workspace {
             refs_shown: !entry.is_some_and(|e| e.meta.refs_hidden),
             read_only_file: entry.is_some_and(|e| e.meta.read_only_file()),
             takes_children: self.takes_children(&id),
+            no_comments: self.editor.as_ref().is_some_and(|e| e.read(cx).no_comments),
             reading: self.reading(),
             on_top: self.on_top,
             focus: self.focus_mode.switch(),

@@ -84,6 +84,23 @@ pub(crate) fn batch_menu(n: usize, pos: Point<Pixels>, corner: Anchor, to: &OnBa
         .into_any_element()
 }
 
+/// A card's menu on a 卡片笔记夹: what a card is for, not all a page's row offers.
+pub(crate) const CARD_ITEMS: usize = 4;
+pub(crate) fn card_menu(pos: Point<Pixels>, corner: Anchor, to: &OnDoc) -> AnyElement {
+    let (out, keys) = (to.clone(), to.clone());
+    let menu = Popover::new("card-menu").menu().w(px(crate::design::menu_w::SM))
+        .on_mouse_down_out(move |_, window, cx| out(DocAct::Close, window, cx))
+        .keyboard(move |window, cx| keys(DocAct::Close, window, cx))
+        .child(item("cm-tab", "plus", crate::l10n::tr("在新标签页中打开", "Open in New Tab")).on_click(ask(to, DocAct::Open(crate::shell::OpenIn::Tab))))
+        .child(item("cm-move", "folder-input", crate::l10n::text("移动到")).on_click(ask(to, DocAct::Move)))
+        .when(crate::local_files::can_reveal(), |d| d.child(item("cm-reveal", "folder", crate::local_files::show_in_files()).on_click(ask(to, DocAct::Reveal))))
+        .child(MenuSeparator::new())
+        .child(item("cm-del", "bin", crate::l10n::text("删除")).destructive(true).on_click(ask(to, DocAct::Delete)));
+    deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu.fit(crate::design::menu::window_room())))
+        .with_priority(crate::design::layer::MENU)
+        .into_any_element()
+}
+
 /// A page's row menu, and 下载's submenu when open: `copy` the 复制路径 rows, `lock` 锁定 / 解锁,
 /// `sub_bounds` where the submenu was painted (a press there doesn't shut the menu), `scroll` the
 /// menu's own scroll.

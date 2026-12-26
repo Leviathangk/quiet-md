@@ -54,6 +54,10 @@ pub enum EditorEvent {
     Mode(bool),
     /// The 已锁定 reminder's 解锁 (lock_ui.rs).
     Unlock,
+    /// A card is about to take a picture, which goes beside its file: a blank one has none yet.
+    NeedsFile,
+    /// 删除卡片, in the menu of a card being written.
+    DeleteCard,
     /// 选择要展示的文档信息 / 隐藏文档信息 changed the info row.
     Info(crate::store::InfoRow),
     /// A 创建副本 button was clicked.
@@ -417,6 +421,11 @@ pub struct Editor {
     pub(super) embeds: super::embed::EmbedUi,
     /// A 嵌入's preview (embed.rs): a page shown inside another, whose own previews are cards.
     pub embedded: bool,
+    /// A card of a 卡片笔记夹, on its wall or opened as a page: it takes no comments and shows none it has
+    /// (they stay in the file).
+    pub no_comments: bool,
+    /// A card on a 卡片墙 (`card.rs`).
+    pub card: Option<super::card::CardText>,
     /// Passages of this page attached to an agent's context, ⌘-selected in its panel (agent_note.rs).
     pub attached: Vec<Selection>,
     /// A standalone 数据库 (`.sqlite`): its table fills the pane.
@@ -861,6 +870,8 @@ impl Editor {
             datatables: Default::default(),
             embeds: Default::default(),
             embedded: false,
+            no_comments: false,
+            card: None,
             attached: vec![],
             table_file: false,
             pdf_file: None,
@@ -1083,6 +1094,7 @@ impl Editor {
         let reveal = intent == ScrollIntent::RevealCaret;
         // `$x$` typed delimiters first turns into an equation once the caret leaves it.
         self.core.equation_on_leave();
+        self.keep_out_of_title();
         if reveal { self.core.reveal_caret(); }
         // A folded code block opens once the caret is inside it.
         if reveal && !self.core.in_block_mode() && self.core.set_code_folded(self.core.sel.head.block, false) {
@@ -1670,6 +1682,7 @@ impl Editor {
 
     /// Several at once, inserted in the order picked (#634).
     pub(super) fn pick_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.card.is_some() { cx.emit(EditorEvent::NeedsFile); }
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -2741,6 +2754,9 @@ impl Editor {
         } else if self.focus_mode && self.core.cell_sel.is_none() && !self.core.in_block_mode() && (self.read_only || self.core.sel.is_collapsed()) {
             // 专注模式: the first Esc leaves it instead of selecting the block
             return cx.emit(EditorEvent::FocusEscape);
+        } else if self.card.is_some() && self.core.cell_sel.is_none() && !self.core.in_block_mode() {
+            // a card on a 卡片墙: put away
+            return cx.emit(EditorEvent::Leave);
         } else if self.read_only {
             // Nothing to select blocks for.
             self.core.sel = Selection::caret(self.core.sel.head);
@@ -3441,7 +3457,7 @@ impl Editor {
 
     /// The text position under `p`, and whether it is the end of a wrapped row
     /// (the caret is drawn there rather than at the next row's start).
-    fn pos_at(&self, p: Point<Pixels>) -> Option<(Pos, bool)> {
+    pub(super) fn pos_at(&self, p: Point<Pixels>) -> Option<(Pos, bool)> {
         let us = self.core.units();
         let atomic = {
             let bb = self.block_bounds.borrow();

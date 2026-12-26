@@ -545,6 +545,8 @@ pub struct Workspace {
     pub folder_current: Option<String>,
     /// The 新建 menu every "+" opens.
     pub(crate) create: Entity<crate::folders::CreateMenu>,
+    /// The 卡片墙 shown.
+    pub(crate) card_wall: Entity<crate::card_wall::CardWall>,
     /// The account row's menu (web client, iOS), open: the row's bounds when it was pressed (`hang` places the menu).
     pub account_menu: Option<Bounds<Pixels>>,
     /// A breadcrumb's "…" open: the crumbs it folds, where its menu hangs.
@@ -852,6 +854,8 @@ impl Workspace {
         let (folder_tables, tables_subs) = Self::folder_tables(window, cx);
         let (create, create_subs) = Self::create_menu(store.clone(), folder_page.anchors(), window, cx);
         subs.extend(create_subs);
+        let (card_wall, wall_sub) = Self::make_card_wall(store.clone(), window, cx);
+        subs.push(wall_sub);
         subs.extend(tables_subs);
         let folder_page = cx.new(|_| folder_page);
         subs.push(cx.observe(&folder_page, |_, _, cx| cx.notify()));
@@ -888,6 +892,7 @@ impl Workspace {
             sidebar_drag: false,
             folder_current: None,
             create,
+            card_wall,
             account_menu: None,
             crumb_menu: None,
             tree_writes: Default::default(),
@@ -1348,6 +1353,7 @@ impl Workspace {
             e.core.markdown = e.markdown;
             e.board_file = meta.as_ref().is_some_and(|m| m.kind == crate::doc_kind::DocKind::Board);
             e.doc_id = id.to_string();
+            e.no_comments = meta.as_ref().and_then(|m| m.parent.as_ref()).is_some_and(|p| self.entries.iter().any(|e| &e.id == p && e.meta.wall));
             // an Obsidian `.base` is a table of its folder's pages, over the pane as a 数据表 file is
             e.table_file = meta.as_ref().is_some_and(|m| m.kind == crate::doc_kind::DocKind::Table || m.obsidian_base());
             e.html_file = html_path;
@@ -1402,6 +1408,7 @@ impl Workspace {
             EditorEvent::FolderOps(dir, state, ops) => this.base_table_ops(dir, state, ops.clone(), window, cx),
             EditorEvent::OpenDoc(id, how) => { this.open_in(id, *how, window, cx); }
             EditorEvent::OpenDocAt(id, ordinal, how) => this.open_at(id, *ordinal, *how, window, cx),
+            EditorEvent::DeleteCard | EditorEvent::NeedsFile => {} // a card's, on its wall
             EditorEvent::HideRefs => this.ask_refs(false, cx),
             // from inside the editor's own update: leave once that finishes
             EditorEvent::FocusEscape => cx.defer_in(window, |w, window, cx| w.leave_focus(window, cx)),
@@ -1473,6 +1480,7 @@ impl Workspace {
     /// one made from the 新建 menu) in the current place.
     pub fn new_doc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let parent = self.creation_parent();
+        if parent.as_deref().is_some_and(|p| self.plus_of(p, window, cx)) { return }
         self.create_doc(self.quick_markdown(parent.as_deref()), parent, window, cx);
     }
 
@@ -1845,6 +1853,8 @@ impl Workspace {
         }
         // the keys back to the sidebar, as VS Code's Explorer keeps them: ⌘Z right away undoes the rename
         if refocus { window.focus(&self.focus, cx); }
+        // a wall just named: on to its first card
+        if refocus && self.wall_open().is_some_and(|w| w == row) { self.card_wall.update(cx, |w, cx| w.to_blank(cx)); }
         self.sync_sub_pages(cx);
         cx.notify();
     }
@@ -2118,7 +2128,9 @@ impl Workspace {
     pub fn flush(&mut self, cx: &mut Context<Self>) -> bool {
         // 数据库 write their own files; a cell still being edited goes in first (leaving the page drops its view)
         if let Some(ed) = self.editor.clone() { ed.update(cx, |e, cx| e.commit_tables(cx)); }
-        self.flush_in_use(cx)
+        // the cards being written go on their wall, named
+        let cards = self.card_wall.update(cx, |w, cx| w.leave(cx));
+        self.flush_in_use(cx) && cards
     }
 
     /// `flush` under someone still at work in the page (the autosave, a round of sync): a cell being
@@ -2126,13 +2138,14 @@ impl Workspace {
     pub(crate) fn flush_in_use(&mut self, cx: &mut Context<Self>) -> bool {
         // One on another thread lands first: this save then starts from what it wrote.
         self.finish_save_job(cx);
-        let Some((id, ed)) = self.save_target(true, cx) else { return true };
+        let cards = self.card_wall.update(cx, |w, cx| w.flush(cx));
+        let Some((id, ed)) = self.save_target(true, cx) else { return cards };
         let doc = &ed.read(cx).core.doc;
         let row = crate::store::SavedRow::of(doc);
         // When the oldest unsaved edit was made: a change on disk from before it was never taken in.
         let since = self.dirty_since.and_then(|t| web_time::SystemTime::now().checked_sub(t.elapsed()));
         let r = self.store.with(Some(&id), |s| s.save_editor_naming_later_since(&id, doc, since));
-        self.after_saving(&id, &ed, row, r, true, cx)
+        self.after_saving(&id, &ed, row, r, true, cx) && cards
     }
 
     /// What a save of the open page writes, when it has one to write (`unsaved`): the table
@@ -2238,6 +2251,7 @@ impl Workspace {
     /// `autosave`; `slowly`: the page copied a slice a frame if it must be (`Autosave::copy`).
     fn autosave_copying(&mut self, slowly: bool, cx: &mut Context<Self>) {
         if cfg!(target_family = "wasm") || self.store.nests() { self.flush_in_use(cx); return }
+        self.card_wall.update(cx, |w, cx| w.flush(cx));
         // one on its way: what was typed since is saved once it lands
         if self.autosave.busy() { self.save_task = None; return }
         // (a link a move rewrote on disk: the job finds the file not as it was, and the save here follows it)
@@ -2940,7 +2954,7 @@ impl Workspace {
     }
 
     /// The page's colour: a document sits on its theme's.
-    pub(crate) fn page_color(&self) -> Hsla { if self.view == View::Doc { crate::editor_theme::Theme::bg_body() } else { Theme::bg_body() } }
+    pub(crate) fn page_color(&self) -> Hsla { if self.view == View::Doc { crate::editor_theme::Theme::bg_body() } else if self.wall_open().is_some() { crate::card_wall::ground() } else { Theme::bg_body() } }
 }
 
 impl Render for Workspace {
@@ -3133,7 +3147,7 @@ impl Workspace {
         // surface beside it; a faint shade along the plane's left edge parts
         // the two (no gutter, radius or border).
         // A document sits on its theme's page colour.
-        let page = if self.view == View::Doc { crate::editor_theme::Theme::bg_body() } else { Theme::bg_body() };
+        let page = self.page_color();
         // Under the keyboard, whose top corners are round: the note's colour, not the window's.
         let under_keyboard = (keyboard > 0.).then(|| div().absolute().bottom_0().right_0().left(px(self.sidebar_room(window))).h(px(keyboard)).bg(page));
         // A phone's keyboard has no key to put it away: as in iOS's own apps,
@@ -3308,6 +3322,13 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
+                // pictures pasted into the 图库 on screen
+                if ev.keystroke.key == "v" && ev.keystroke.modifiers.secondary(cx) && !ev.keystroke.modifiers.shift && w.focus.is_focused(window) && w.paste_pictures(window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                // Esc on a folder's own pictures: back to its page
+                if ev.keystroke.key == "escape" && w.view == View::Folder && w.shut_pictures(cx) { cx.stop_propagation(); return }
                 // the keys on the sidebar: its tree's cursor (`tree_keys`)
                 if w.view != View::Settings && w.focus.is_focused(window) && w.tree_key(&ev.keystroke, window, cx) {
                     cx.stop_propagation();
