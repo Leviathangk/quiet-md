@@ -6,7 +6,7 @@ use crate::editor::view::Editor;
 use crate::theme::{self, Theme};
 use crate::ui::{TipExt, TitleBarExt, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
-use crate::tabs::{Anchors, Axis, CARD_BAND, CLOSED_MAX, Closed, DIVIDER_GRAB, DividerDrag, DocAt, DocDrop, DraggedTab, EDGE, EDGE_STEP, FLARE, FOOT, LIT_INSET, Glyph, Landing, Layout, Node, OVERLAP, PANE_MIN_H, PANE_MIN_W, Pane, Places, SETTINGS, STRIP_H, STRIP_TOP, SavedNode, SavedTab, TAB_MAX_W, TAB_MIN_W, TITLE_W, TRASH, Tab, TabState, Zone, drop_bar, drop_shade, landing, non_settings, saved_target_of, scroll_by, strip_bar, tab_face, target_of, zone_at};
+use crate::tabs::{Anchors, Axis, CARD_BAND, CLOSED_MAX, Closed, DIVIDER_GRAB, DividerDrag, DocAt, DocDrop, DraggedTab, EDGE, EDGE_STEP, FACE_R, FOOT, Glyph, Landing, Layout, Node, OVERLAP, PANE_MIN_H, PANE_MIN_W, Pane, Places, SETTINGS, SIDE, STRIP_H, STRIP_TOP, SavedNode, SavedTab, TAB_MAX_W, TAB_MIN_W, TITLE_W, TRASH, Tab, TabState, Zone, drop_bar, drop_shade, landing, non_settings, saved_target_of, scroll_by, strip_bar, target_of, zone_at};
 
 impl Workspace {
     fn swap_tab(&mut self, t: &mut TabState, cx: &mut App) {
@@ -552,12 +552,9 @@ impl Workspace {
             // or the one under the pointer
             let prev = i.checked_sub(1).map(|j| (j == p.active, p.tabs[j].id));
             let divider = prev.is_some_and(|(prev_active, prev_id)| !active && !prev_active && hovered != Some(id) && hovered != Some(prev_id));
-            // the face of the tab in front, one surface with the page: rounded at the top, flaring out at
-            // the foot by an inward arc either side; one path, so its feet cover nothing of a neighbour's
-            let face = active.then(|| canvas(|_, _, _| {}, move |b, _, window, _| if let Some(p) = tab_face(b) { window.paint_path(p, page) }).absolute().inset_0());
-            // under the pointer, a tab behind lights a rounded field inside its face, in the strip's middle
-            let lit = (!active).then(|| div().absolute().top(px(LIT_INSET)).bottom(px(FOOT + LIT_INSET)).left(px(FLARE)).right(px(FLARE)).rounded(px(8.))
-                .group_hover("tab", |s| s.bg(Theme::fill_hover())));
+            // the tab in front stands on the strip; one behind lights the same field under the pointer
+            let face = div().absolute().top_0().bottom(px(FOOT)).left(px(SIDE)).right(px(SIDE)).rounded(px(FACE_R))
+                .map(|d| if active { d.bg(page) } else { d.group_hover("tab", |s| s.bg(Theme::fill_hover())) });
             let rec = self.tabs.places.clone();
             div()
                 .id(("tab", id))
@@ -569,12 +566,11 @@ impl Workspace {
                 .flex_1().min_w(px(TAB_MIN_W)).max_w(px(TAB_MAX_W))
                 .when(i > 0, |d| d.ml(px(-OVERLAP)))
                 .no_drag()
-                .children(face)
-                .children(lit)
+                .child(face)
                 .when(divider, |d| d.child(div().absolute().left(px(OVERLAP / 2. - 1.)).top(px((STRIP_H - STRIP_TOP - FOOT - 16.) / 2.)).h(px(16.)).w(px(1.)).bg(Theme::line_sheet())))
                 .child(div().relative().size_full().flex().items_center().gap(px(6.)).pb(px(FOOT))
                     // Chrome's contents inset (20 from the slot); the close button clear of the next tab's overlap
-                    .pl(px(FLARE + 8.)).pr(px(FLARE + 6.))
+                    .pl(px(SIDE + 8.)).pr(px(SIDE + 6.))
                     .text_size(px(13.))
                     .text_color(if active { Theme::text() } else { Theme::text_caption() })
                     .when(active && !focused, |d| d.opacity(0.85))
@@ -668,7 +664,7 @@ impl Workspace {
             .pr(px(right))
             .pt(px(STRIP_TOP))
             .pl(px(if corner { theme::traffic_lights_w() } else { 0. }))
-            // a step under the page, which the tab in front joins
+            // a step under the page and the tab in front
             .bg(strip_bg)
             .title_bar()
             .when(corner, |d| d.child(div().self_start().flex_none().h(px(crate::design::HEADER_H - 2. * STRIP_TOP)).flex().items_center().child(
@@ -677,7 +673,7 @@ impl Workspace {
             // the tabs take what they want up to the room there is, then scroll; "+" right after the last
             // (Chrome's: 6 from its face, as two faces stand), so it stays at the right end once they scroll
             .child(div().relative().flex_1().min_w_0().max_w(px(want)).h_full().child(row).child(strip_bar(sc)))
-            .child(div().self_start().flex_none().h(px(crate::design::HEADER_H - 2. * STRIP_TOP)).flex().items_center().ml(px(6. - FLARE - 2.)).child(
+            .child(div().self_start().flex_none().h(px(crate::design::HEADER_H - 2. * STRIP_TOP)).flex().items_center().ml(px(6. - SIDE - 2.)).child(
                 crate::design::Button::ghost(("tab-new", pane)).no_drag().icon("plus")
                     .tip(crate::l10n::tr("新建标签页", "New Tab"), Some(crate::shortcuts::hint("tabs::NewTab", "⌘ + T")))
                     .on_click(cx.listener(move |w, _, window, cx| {
@@ -777,7 +773,7 @@ impl Workspace {
             // the bar between two faces (the middle of their overlap), or after the last
             let x = match before.and_then(|t| slots.iter().find(|(s, _)| *s == t)) {
                 Some((_, b)) => b.left() + px(OVERLAP / 2.),
-                None => slots.last().map_or(sb.left() + px(8.), |(_, b)| b.right() - px(FLARE - 3.)),
+                None => slots.last().map_or(sb.left() + px(8.), |(_, b)| b.right() - px(SIDE - 3.)),
             };
             let shade = Bounds::new(point(x - px(1.), sb.top() + px(STRIP_TOP + 4.)), size(px(2.), px(STRIP_H - STRIP_TOP - FOOT - 8.)));
             return Some(DocDrop { pane, at: DocAt::Strip(before), shade });

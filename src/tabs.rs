@@ -21,29 +21,23 @@ use serde::{Deserialize, Serialize};
 /// The most closed tabs ⇧⌘T can bring back.
 pub(crate) const CLOSED_MAX: usize = 20;
 /// The strip's height, its tabs' widths and the narrowest a pane gets.
-pub const STRIP_H: f32 = 40.;
-/// Chrome's geometry (chrome/browser/ui/tabs/tab_style.cc, layout_constants.cc, 2026-12): a tab 256
-/// wide with its feet (`kTabWidth` 232 + 2 × 12), the face rounded 10 at the top
-/// (`GetTopCornerRadius`) and flaring 12 at the foot (`GetBottomCornerRadius`), neighbours overlapping
-/// by 18 so 6 is left between two faces for the divider (2 × 16 there, a hairline × 16 here).
+pub const STRIP_H: f32 = crate::design::HEADER_H;
+/// Chrome's widths (chrome/browser/ui/tabs/tab_style.cc, 2026-12): a slot 256 wide, `SIDE` either side
+/// of the tab's face, neighbours overlapping so 6 is left between two faces for the divider.
 pub(crate) const TAB_MAX_W: f32 = 256.;
 /// As narrow as a tab gets, Chrome's way: its icon and its close button (the title gone below
 /// `TITLE_W`); past that the strip scrolls.
 pub(crate) const TAB_MIN_W: f32 = 80.;
 pub(crate) const TITLE_W: f32 = 112.;
-/// The tab in front: its face is inset `FLARE` from either side of its slot, rounded `TOP_R` at the
-/// top, and flares out at the foot into the page by an inward arc of radius `FLARE` that reaches the
-/// slot's edge, so the face and the page below are one surface.
-pub(crate) const FLARE: f32 = 12.;
-const TOP_R: f32 = 10.;
-/// How far each tab's slot runs under the one before: the feet of the tab in front reach into its
-/// neighbours' places, and two faces stand 6 apart.
-pub(crate) const OVERLAP: f32 = 2. * FLARE - 6.;
-/// The tabs' contents keep this clear of the strip's foot: none, so their middle is the face's and,
-/// with `STRIP_TOP`, the header's (`HEADER_H` / 2), where the traffic lights stand.
+/// A tab's face, in front or under the pointer, is one rounded field in the strip's middle (maintainer
+/// 2026-12-26, over Chrome's shape flaring into the page): this far in from either side of its slot.
+pub(crate) const SIDE: f32 = 12.;
+pub(crate) const FACE_R: f32 = 8.;
+/// How far each tab's slot runs under the one before: two faces stand 6 apart.
+pub(crate) const OVERLAP: f32 = 2. * SIDE - 6.;
+/// The tabs keep this clear of the strip's foot, as `STRIP_TOP` of its top: their middle is the
+/// strip's and the header's (`HEADER_H` / 2), where the traffic lights stand.
 pub(crate) const FOOT: f32 = STRIP_TOP + STRIP_H - crate::design::HEADER_H;
-/// The hover field inside a tab behind: this far in from the face's top and the strip's foot.
-pub(crate) const LIT_INSET: f32 = 3.;
 /// The strip's own top padding, above the tabs: with `STRIP_H` it puts their middle (and its "+"'s, the
 /// sidebar button's) on the header's, `HEADER_H` / 2, where the traffic lights and the sidebar's and a
 /// one-tab page's header stand (user report, 2026-12-15: under a strip they sat 6pt above the lights).
@@ -438,27 +432,6 @@ pub(crate) fn landing(how: OpenIn, tabs_on: bool, pinned: bool, front: Option<&s
 }
 
 impl Pane { pub(crate) fn clone_front(&self) -> u64 { self.tabs[self.active].id } }
-
-/// The tab in front's outline in its slot `b`: up from the slot's bottom left corner by an inward
-/// arc (`FLARE`), the face's side, its top rounded `TOP_R`, and down the other side to the bottom
-/// right corner by the mirrored arc.
-pub(crate) fn tab_face(b: Bounds<Pixels>) -> Option<Path> {
-    const K: f32 = 0.552_284_8;
-    let (x0, y0, w, h) = (b.left(), b.top(), b.size.width, b.size.height);
-    let (f, r) = (px(FLARE), px(TOP_R));
-    let p = |x: Pixels, y: Pixels| point(x0 + x, y0 + y);
-    let mut pb = PathBuilder::fill();
-    pb.move_to(p(px(0.), h));
-    pb.cubic_bezier_to(p(f, h - f), p(f * K, h), p(f, h - f + f * K));
-    pb.line_to(p(f, r));
-    pb.cubic_bezier_to(p(f + r, px(0.)), p(f, r - r * K), p(f + r - r * K, px(0.)));
-    pb.line_to(p(w - f - r, px(0.)));
-    pb.cubic_bezier_to(p(w - f, r), p(w - f - r + r * K, px(0.)), p(w - f, r - r * K));
-    pb.line_to(p(w - f, h - f));
-    pb.cubic_bezier_to(p(w, h), p(w - f, h - f + f * K), p(w - f * K, h));
-    pb.close();
-    pb.build().ok()
-}
 
 /// `h`'s tabs moved `dx` sideways (negative: toward the last tab), within their ends; says whether they moved.
 pub(crate) fn scroll_by(h: &ScrollHandle, dx: Pixels) -> bool {

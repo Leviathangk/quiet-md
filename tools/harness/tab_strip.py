@@ -1,8 +1,8 @@
 """The tab strip's look and its sideways scroll (docs/design/tabs-and-splits.md, 标签栏), in a
 scratch library, light and dark.
 
-The tab in front is one surface with the page: rounded at the top and flaring out at its foot by an
-inward arc either side (Chrome's). The script keeps a zoomed crop of each foot (`flare-<look>.png`).
+The tab in front is a rounded field of the page's colour in the strip's middle, 8 clear of its top and
+foot. The script checks that and keeps a zoomed crop of its two ends (`face-<look>.png`).
 The page header's "+" opens the 新建 menu with 新标签页 first, which opens a tab. Then 30 tabs: the strip is exactly as tall as with 2 (the page under it pixel for pixel the same),
 ⇧ + wheel and a sideways (trackpad) wheel scroll the tabs, and a new tab opened while they are
 scrolled away is brought fully into view.
@@ -23,7 +23,7 @@ from hlib import scratch_dir
 here = Path(__file__).resolve().parent
 work = scratch_dir("quiet-tabstrip-")
 W, H = 1200, 760
-STRIP_H = 40
+STRIP_H = 48
 MIDDLE = 24  # the traffic lights' line (HEADER_H / 2), the tabs' too
 X = 700  # a point over the strip's tabs (right of the sidebar)
 
@@ -109,11 +109,17 @@ def white_runs(img, k, y_pt):
     return runs
 
 
-def zoom_flare(img, k, out):
-    """The tab in front's two feet, zoomed 6×."""
+def zoom_face(img, k, out):
+    """The tab in front's two ends, zoomed 6×; it stands 8 clear of the strip's top and foot."""
     runs = [r for r in white_runs(img, k, 32) if r[1] - r[0] > 40 * k and r[0] > 0]
     assert runs, "no tab in front found"
     a, b = runs[0]
+    px = img.convert("RGB").load()
+    page, x = px[img.width - int(3 * k), int((STRIP_H + 30) * k)], a + int(12 * k)
+    rows = [y for y in range(int(STRIP_H * k)) if px[x, y] == page]
+    top, foot = rows[0] / k, (rows[-1] + 1) / k
+    print(f"the tab in front: {top:.1f}–{foot:.1f}pt of {STRIP_H}")
+    assert abs(top - 8) <= 0.5 and abs(foot - (STRIP_H - 8)) <= 0.5, f"the tab in front stands at {top}–{foot}"
     y0, y1 = int(2 * k), int((STRIP_H + 6) * k)
     left = img.crop((a - int(24 * k), y0, a + int(24 * k), y1))
     right = img.crop((b - int(24 * k), y0, b + int(24 * k), y1))
@@ -133,7 +139,7 @@ for look, d in (("light", light), ("dark", dark)):
     m.crop((m.width - int(320 * k), 0, m.width, int(360 * k))).save(work / f"menu-crop-{look}.png")
 
 for look in ("light", "dark"):
-    zoom_flare(shots[f"two-{look}"], k, work / f"flare-{look}.png")
+    zoom_face(shots[f"two-{look}"], k, work / f"face-{look}.png")
 
 # 0. the hover field sits on the traffic lights' line, as the tabs do
 for look, d in (("light", light), ("dark", dark)):
@@ -172,6 +178,6 @@ print("ok: the new tab is brought into view")
 keep = os.environ.get("SHOTS_DIR")
 if keep:
     Path(keep).mkdir(parents=True, exist_ok=True)
-    for p in list(light.glob("*.png")) + list(dark.glob("*.png")) + list(work.glob("flare-*.png")) + list(work.glob("menu-crop-*.png")) + list(work.glob("hover-zoom-*.png")):
+    for p in list(light.glob("*.png")) + list(dark.glob("*.png")) + list(work.glob("face-*.png")) + list(work.glob("menu-crop-*.png")) + list(work.glob("hover-zoom-*.png")):
         shutil.copy(p, Path(keep) / p.name)
 print(f"ok: tab strip; see {work}")
