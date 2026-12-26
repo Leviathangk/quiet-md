@@ -421,6 +421,12 @@ pub struct Editor {
     pub attached: Vec<Selection>,
     /// A standalone 数据库 (`.sqlite`): its table fills the pane.
     pub table_file: bool,
+    /// A PDF from a folder, at this path: read only, never saved, its pages over the whole pane (pdf/).
+    pub pdf_file: Option<std::path::PathBuf>,
+    /// How far it is read: a page and points down it.
+    pub(super) pdf_place: Rc<std::cell::Cell<Option<(usize, f32)>>>,
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    pub(super) pdf: Option<Entity<super::pdf::PdfView>>,
     /// An `.html` page (#438), at this path: read only, never saved, with browser and source actions in the header.
     pub html_file: Option<std::path::PathBuf>,
     pub html_source: Option<std::sync::Arc<str>>,
@@ -857,6 +863,10 @@ impl Editor {
             embedded: false,
             attached: vec![],
             table_file: false,
+            pdf_file: None,
+            pdf_place: Default::default(),
+            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+            pdf: None,
             html_file: None,
             html_source: None,
             html_code: None,
@@ -884,11 +894,20 @@ impl Editor {
 
     // ---- bookkeeping
 
+    /// ⌘+ ⌘− ⌘0 with a PDF in front: its pages take the size (pdf/). False when there is none.
+    pub fn zoom_pdf(&mut self, up: Option<bool>, cx: &mut Context<Self>) -> bool {
+        #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+        return self.zoom_pdf_view(up, cx);
+        #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+        { let _ = (up, cx); false }
+    }
+
     /// 阅读位置: the top row and how far into it the page sits. `None` at the
     /// very top, so a document that was never scrolled keeps no entry. One not drawn
     /// yet is still where it is to be put.
     pub fn scroll_top(&self) -> Option<(usize, f32)> {
         if self.restore_top.is_some() { return self.restore_top }
+        if self.pdf_file.is_some() { return self.pdf_place.get() }
         let top = self.list.logical_scroll_top();
         (top.item_ix > 0 || top.offset_in_item > px(0.)).then(|| (top.item_ix, f32::from(top.offset_in_item)))
     }
@@ -896,7 +915,7 @@ impl Editor {
     /// Where the caret is, to be written down (src/restore.rs): the anchor's and the head's
     /// selectable stop and offset in it. `None` in a 画板 or a 数据表 file, which have none.
     pub fn caret_place(&self) -> Option<[u32; 4]> {
-        if self.board_file || self.table_file { return None }
+        if self.board_file || self.table_file || self.pdf_file.is_some() { return None }
         let units = self.core.units();
         let ix = |b| units.iter().position(|u| u.id == b).map(|i| i as u32);
         let s = self.core.sel;
@@ -907,7 +926,7 @@ impl Editor {
     /// changed so that it no longer fits (fewer stops, or the two ends now in different tables).
     /// The page isn't scrolled to it: the 阅读位置 says where the page is.
     pub fn put_caret(&mut self, at: [u32; 4]) {
-        if self.board_file || self.table_file { return }
+        if self.board_file || self.table_file || self.pdf_file.is_some() { return }
         let units = self.core.units();
         let pos = |u: u32, off: u32| -> Option<(Pos, Option<BlockId>)> {
             let u = units.get(u as usize)?;
