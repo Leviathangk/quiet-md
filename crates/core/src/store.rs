@@ -4585,6 +4585,51 @@ impl Store {
         stable(&from, &source, a) && stable(target, &existing, b)
     }
 
+    // A directory may have become a link since the last scan. Check the whole
+    // group before pinning any links or moving children through their parents.
+    fn check_trash_sources(&self, items: &[(String, Option<String>)]) -> Result<()> {
+        let mut checked = HashSet::new();
+        for (id, _) in items {
+            anyhow::ensure!(safe_entry_id(id), BAD_ID);
+            let from = self.path(id);
+            let rel = from.strip_prefix(&self.top_dir)?;
+            anyhow::ensure!(!rel.as_os_str().is_empty(), BAD_ID);
+            let mut path = self.top_dir.clone();
+            let folder = self.index.get(id).is_some_and(|m| m.folder.is_some());
+            // Match each physical parent to the folder we listed, even when
+            // only its child was selected. Don't follow stale or cyclic parents.
+            let mut ancestors = vec![None; rel.components().count()];
+            let mut entry = Some(id.as_str());
+            for slot in ancestors.iter_mut().rev() {
+                let Some(key) = entry else { break };
+                let Some(meta) = self.index.get(key) else { break };
+                *slot = self.inodes.get(key).filter(|seen| seen.id.dir && seen.path == meta.rel);
+                entry = meta.parent.as_deref();
+            }
+            for (part, seen) in rel.components().zip(ancestors) {
+                anyhow::ensure!(matches!(part, std::path::Component::Normal(_)), BAD_ID);
+                path.push(part);
+                let dir = path != from || folder;
+                if dir && !checked.insert(path.clone()) { continue }
+                match path.fs_symlink_metadata() {
+                    // Missing folder shells have always been allowed.
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && folder => break,
+                    Err(e) => return Err(e.into()),
+                    Ok(m) => {
+                        anyhow::ensure!(if dir { m.is_dir() && !m.is_symlink() } else { !m.is_dir() },
+                            "磁盘上的文件或文件夹类型已改变，请刷新后重试：{}", path.display());
+                        if dir && let Some(seen) = seen && self.abs(&seen.path) == path
+                            && let Some(now) = crate::file_ids::of(&path, &m) {
+                            anyhow::ensure!(seen.id.dev == now.dev && seen.id.ino == now.ino,
+                                "磁盘上的文件夹已被替换，请刷新后重试：{}", path.display());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Put one entry in the 回收站: a document's file, or a folder with what is left in it.
     fn trash_one(&mut self, id: &str, root: Option<String>) -> Result<()> { self.trash_many(&[(id.to_string(), root)], false) }
 
@@ -4593,10 +4638,10 @@ impl Store {
     /// once before anything moves and the library's once after, so a big
     /// folder costs two index writes, not two per document.
     fn trash_many(&mut self, items: &[(String, Option<String>)], record: bool) -> Result<()> {
+        self.check_trash_sources(items)?;
         let mut trash = self.trash.clone();
         let mut targets = vec![];
         for (id, root) in items {
-            anyhow::ensure!(safe_entry_id(id), BAD_ID);
             let target = self.trash_path(id);
             anyhow::ensure!(self.trash_available(id, &target) && !targets.contains(&target), "回收站已存在同名文档，未覆盖：{id}");
             let meta = self.index.get(id).cloned().unwrap_or_default();
@@ -4871,6 +4916,26 @@ impl Store {
         Ok(moved)
     }
 
+    // The original parent can move between listing and restore. A different
+    // directory at that path (even inside this library) is not the destination.
+    fn check_restore_parent(&self, id: &str) -> Result<()> {
+        let Some(parent) = self.index.get(id).filter(|m| m.folder.is_some() && !self.flat) else { return Ok(()) };
+        let mut dir = self.top_dir.clone();
+        let mut parts = Path::new(&parent.rel).components().peekable();
+        while let Some(part) = parts.next() {
+            anyhow::ensure!(matches!(part, std::path::Component::Normal(_)), OUTSIDE);
+            dir.push(part);
+            let meta = dir.fs_symlink_metadata()?;
+            anyhow::ensure!(meta.is_dir() && !meta.is_symlink(), "恢复目标文件夹已改变，请刷新后重试：{}", dir.display());
+            if parts.peek().is_none() && let Some(seen) = self.inodes.get(id).filter(|f| f.path == parent.rel && f.id.dir)
+                && let Some(now) = crate::file_ids::of(&dir, &meta) {
+                anyhow::ensure!(seen.id.dev == now.dev && seen.id.ino == now.ino,
+                    "恢复目标文件夹已被替换，请刷新后重试：{}", dir.display());
+            }
+        }
+        Ok(())
+    }
+
     /// Bring one entry back from the 回收站 into folder `parent`, under its
     /// old name (numbered when taken); `place` overrides its position.
     /// Its links are rewritten for where it lands.
@@ -4910,6 +4975,7 @@ impl Store {
         let dir = parent.as_ref().and_then(|p| self.index.get(p)).map(|m| m.rel.clone()).unwrap_or_default();
         // Its folder gone from the disk meanwhile: at the top, as `restore` puts it when it knows.
         let (dir, parent) = if self.abs(&dir).fs_is_dir() { (dir, parent) } else { (String::new(), None) };
+        if let Some(id) = &parent { self.check_restore_parent(id)?; }
         anyhow::ensure!(self.abs(&dir).fs_canonicalize()?.starts_with(&root), OUTSIDE);
         let mut meta = t.meta.clone();
         meta.path = None;
@@ -4948,6 +5014,9 @@ impl Store {
                 if let Err(e) = self.doc_file(id).and_then(|p| write_atomic(&p, out.as_bytes())) { self.warnings.push(format!("未能更新恢复文档中的链接：{e}")); }
             }
         }
+        // A restored shell may have been recreated or numbered. Its children
+        // must be checked against the folder just restored.
+        if t.meta.folder.is_some() { self.note_file(id); }
         self.untrash_own_dir(id);
         self.save_index()?;
         self.record_file_change(id, None);
@@ -9778,6 +9847,73 @@ mod tests {
         assert_eq!(crate::vfs::read(s.path(&id)).unwrap(), bytes);
     }
 
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn trash_rejects_a_replaced_folder_even_for_a_single_child() {
+        let lib = Lib::new("trash-different-folder");
+        let mut s = lib.open();
+        let folder = s.create_folder("folder", None).unwrap();
+        let page = s.create_from_in(&doc("page"), Some(&folder)).unwrap();
+        let peer = s.create_from_in(&doc("peer"), None).unwrap();
+        let directory = s.path(&folder);
+        let path = s.path(&page);
+        s.list();
+        crate::vfs::rename(&directory, lib.0.join(".prior")).unwrap();
+        crate::vfs::create_dir(&directory).unwrap();
+        crate::vfs::write(&path, b"new owner").unwrap();
+        crate::vfs::write(directory.join("unlisted.bin"), b"keep").unwrap();
+        for id in [&page, &folder] {
+            let (gone, result) = s.delete_many(&[(peer.clone(), None), (id.clone(), None)]);
+            assert!(result.is_err() && gone.is_empty());
+            assert!(s.path(&peer).fs_is_file() && s.trash.is_empty());
+            assert_eq!(crate::vfs::read(&path).unwrap(), b"new owner");
+            assert_eq!(crate::vfs::read(directory.join("unlisted.bin")).unwrap(), b"keep");
+        }
+    }
+
+    #[test]
+    fn trash_rejects_a_directory_that_replaced_a_document_before_moving_siblings() {
+        let lib = Lib::new("trash-replaced-document");
+        let mut s = lib.open();
+        let f = s.create_folder("folder", None).unwrap();
+        let a = s.create_from_in(&doc("note"), Some(&f)).unwrap();
+        let b = s.create_from_in(&doc("other"), Some(&f)).unwrap();
+        let replaced = s.path(&a);
+        let other = s.path(&b);
+        let kept = crate::vfs::read(&other).unwrap();
+        crate::vfs::rename(&replaced, lib.0.join(".saved")).unwrap();
+        crate::vfs::create_dir_all(replaced.join(".private")).unwrap();
+        let unrelated = replaced.join(".private/file.bin");
+        crate::vfs::write(&unrelated, b"keep").unwrap();
+        assert!(s.delete(&f, None).is_err());
+        assert!(s.delete(&a, None).is_err());
+        assert_eq!(crate::vfs::read(&unrelated).unwrap(), b"keep");
+        assert_eq!(crate::vfs::read(&other).unwrap(), kept);
+        assert!(s.trash.is_empty());
+        assert!([&f, &a, &b].into_iter().all(|id| s.index.contains_key(id)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn trash_does_not_move_a_file_through_a_replaced_parent() {
+        let lib = Lib::new("trash-replaced-parent");
+        let outside = Lib::new("trash-other-folder");
+        let mut s = lib.open();
+        let f = s.create_folder("folder", None).unwrap();
+        let a = s.create_from_in(&doc("note"), Some(&f)).unwrap();
+        let dir = s.path(&f);
+        let page = s.path(&a);
+        let unrelated = outside.0.join(page.file_name().unwrap());
+        crate::vfs::write(&unrelated, b"keep").unwrap();
+        crate::vfs::rename(&dir, lib.0.join(".saved")).unwrap();
+        std::os::unix::fs::symlink(&*outside.0, &dir).unwrap();
+        assert!(s.delete(&a, None).is_err());
+        assert!(s.delete(&f, None).is_err());
+        assert!(links::is_link(&dir));
+        assert_eq!(crate::vfs::read(&unrelated).unwrap(), b"keep");
+        assert!(s.trash.is_empty());
+    }
+
     #[test]
     fn an_unrecorded_empty_trash_folder_allows_deletion_and_restore() {
         let lib = Lib::new("trash-empty-folder");
@@ -9985,6 +10121,57 @@ mod tests {
             assert!(s.restore(&d).is_err());
             assert!(outside.0.join("trash").join(format!("{d}.xml")).fs_is_file());
         }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn restore_refuses_a_different_parent_at_the_old_path() {
+        let lib = Lib::new("restore-parent-replaced");
+        let mut s = lib.open();
+        let f = s.create_folder("folder", None).unwrap();
+        let a = s.create_from_in(&doc("page"), Some(&f)).unwrap();
+        let dir = s.path(&f);
+        let moved = lib.0.join("moved");
+        s.list();
+        let history = s.track_file_changes();
+        s.delete(&a, None).unwrap();
+        let changes = history.take();
+        let bytes = crate::vfs::read(s.trash_path(&a)).unwrap();
+        crate::vfs::rename(&dir, &moved).unwrap();
+        crate::vfs::create_dir(&dir).unwrap();
+        crate::vfs::write(dir.join(".private"), b"keep").unwrap();
+        assert!(s.restore(&a).is_err());
+        assert!(s.apply_file_history(&changes, false).is_err());
+        assert_eq!(crate::vfs::read(s.trash_path(&a)).unwrap(), bytes);
+        assert_eq!(crate::vfs::read_dir(&dir).unwrap().count(), 1);
+        crate::vfs::rename(&dir, lib.0.join("unrelated")).unwrap();
+        crate::vfs::rename(&moved, &dir).unwrap();
+        s.rename(&f, "renamed").unwrap();
+        assert!(!s.restore(&a).unwrap());
+        assert_eq!(s.path(&a), lib.0.join("renamed/page.xml"));
+        assert_eq!(crate::vfs::read(lib.0.join("unrelated/.private")).unwrap(), b"keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_refuses_an_ancestor_redirected_inside_the_library() {
+        let lib = Lib::new("restore-parent-link");
+        let mut s = lib.open();
+        let f = s.create_folder("outer", None).unwrap();
+        let g = s.create_folder("inner", Some(&f)).unwrap();
+        let a = s.create_from_in(&doc("page"), Some(&g)).unwrap();
+        s.delete(&a, None).unwrap();
+        let dir = s.path(&f);
+        let other = lib.0.join("other");
+        crate::vfs::rename(&dir, &other).unwrap();
+        std::os::unix::fs::symlink(&other, &dir).unwrap();
+        assert!(s.restore(&a).is_err());
+        assert!(s.trash_path(&a).fs_is_file());
+        assert!(!other.join("inner/page.xml").fs_exists());
+        crate::vfs::remove_file(&dir).unwrap();
+        crate::vfs::rename(&other, &dir).unwrap();
+        assert!(!s.restore(&a).unwrap());
+        assert!(dir.join("inner/page.xml").fs_is_file());
     }
 
     /// 恢复 into a folder gone from the disk meanwhile: at the top, not an error (#6).

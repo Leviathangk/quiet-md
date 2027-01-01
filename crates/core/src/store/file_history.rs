@@ -137,6 +137,7 @@ impl Store {
                     projected.remove(&c.id);
                 }
                 (None, Some(target)) => {
+                    if let Some(id) = &target.parent { self.check_restore_parent(id)?; }
                     let saved = self.trash.get(&c.id).ok_or_else(|| anyhow::anyhow!("恢复内容已不在回收站，无法重做或撤销"))?;
                     anyhow::ensure!(target.folder || self.trash_path(&c.id).fs_is_file(), "恢复内容已不在回收站，无法重做或撤销");
                     let mut meta = saved.meta.clone();
