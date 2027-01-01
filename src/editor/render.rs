@@ -1011,6 +1011,25 @@ impl R<'_> {
     }
 
     fn code_block(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<Editor>) -> AnyElement {
+        if self.ed.source_index.is_none() && !b.folded && lang == "HTML"
+            && matches!(b.kind, BlockKind::Code { raw: true, .. })
+            && (self.ed.read_only || self.ed.core.sel.head.block != b.id && self.ed.core.sel.anchor.block != b.id)
+            && let Some((row, labels)) = crate::paste::html_label_row(&b.text.text) {
+            let id = b.id;
+            return div().id(("html-labels", id.0)).w_full().flex().flex_wrap().items_center().p(px(row.padding))
+                .when_some(row.background, |d, c| d.bg(rgba(c)))
+                .when_some(row.color, |d, c| d.text_color(rgba(c)))
+                .children(labels.into_iter().map(|l| div().p(px(l.padding)).child(l.text)
+                    .when(l.right, |d| d.ml_auto()).when(l.bold, |d| d.font_weight(FontWeight::BOLD))
+                    .when_some(l.background, |d, c| d.bg(rgba(c)))
+                    .when_some(l.color, |d, c| d.text_color(rgba(c)))))
+                .when(!self.ed.read_only, |d| d.cursor_text().on_mouse_down(MouseButton::Left, cx.listener(move |e, _, window, cx| {
+                    cx.stop_propagation();
+                    e.set_caret(Pos::new(id, 0), false);
+                    window.focus(&e.focus, cx);
+                    cx.notify();
+                }))).into_any_element();
+        }
         if self.ed.source_index.is_none() && super::chart::is_chart(b) { return self.chart_block(b, cx); }
         if self.ed.source_index.is_none() && crate::prefs::feishu() { return self.code_block_feishu(b, lang, wrap, cx); }
 

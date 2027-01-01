@@ -1480,6 +1480,8 @@ impl Workspace {
         if !self.search_open && !cfg!(mobile) {
             { let f = editor.read(cx).focus.clone(); window.focus(&f, cx); }
         }
+        // Pasted images, 数据库 and 画板 belong to this document's top-level folder, and it has its own look.
+        if self.store.set_active(id) { cx.defer(crate::app::settings::top_switched); }
         // A 画板 opens straight into its board, over the whole window.
         editor.update(cx, |e, cx| { e.open_board_file(window, cx); e.open_table_file(window, cx); });
         self.hold_visit(id, cx);
@@ -1495,8 +1497,6 @@ impl Workspace {
         // been written meanwhile, its change reported while another was open), and follows its folder
         // if it is outside the top-level folders.
         crate::disk_watch::look_again();
-        // Pasted images, 数据库 and 画板 belong to this document's top-level folder, and it has its own look.
-        if self.store.set_active(id) { cx.defer(crate::app::settings::top_switched); }
         // Web images pasted earlier whose download landed after it closed (#220).
         if let Some(e) = self.editor.clone() { e.update(cx, |e, cx| e.adopt_remote(cx)); }
         crate::quick_note::used(id, cx);

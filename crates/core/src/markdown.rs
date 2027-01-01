@@ -241,7 +241,11 @@ pub fn keepable(blocks: Vec<Block>) -> Vec<Block> {
 /// Markdown text. Equations stay LaTeX; local images and attachments are
 /// linked by their absolute paths, nothing is copied.
 pub fn clipboard(title: Option<&str>, blocks: &[Block], library_dir: &Path, tables: Option<Tables>) -> String {
-    let opts = Options { in_place: true, absolute: true, library_dir: Some(library_dir), tables, ..Default::default() };
+    clipboard_in(title, blocks, library_dir, tables, None)
+}
+
+pub fn clipboard_in(title: Option<&str>, blocks: &[Block], library_dir: &Path, tables: Option<Tables>, base: Option<&Path>) -> String {
+    let opts = Options { in_place: true, absolute: base.is_none(), base, library_dir: Some(library_dir), tables, ..Default::default() };
     let mut w = Writer { opts: &opts, files: vec![], generated: vec![], missing: 0, nest: None };
     let mut out = title.map(str::trim).filter(|t| !t.is_empty()).map(|t| format!("# {}\n\n", escape(t))).unwrap_or_default();
     out.push_str(&w.blocks(blocks));

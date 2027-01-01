@@ -4241,7 +4241,8 @@ impl Editor {
         self.core.smart_typed(&s);
         self.core.calc_typed(&s);
         self.core.pair_typed(&s);
-        if s == " " {
+        // An IME can commit the marker and its space in one event.
+        if s.ends_with([' ', '　']) && !s.contains('\n') {
             let _ = self.core.markdown_block_shortcut() || self.core.markdown_divider() || self.core.autolink();
         } else if s == "-" {
             self.core.markdown_divider();

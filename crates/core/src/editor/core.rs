@@ -5599,6 +5599,8 @@ fn ascii_marker(prefix: &str) -> String {
         '＞' => '>',
         '｜' => '|',
         '．' => '.',
+        '０'..='９' => (b'0' + (c as u32 - '０' as u32) as u8) as char,
+        '　' => ' ',
         c => c,
     };
     fence.chars().chain(rest.chars().map(ascii)).collect()
@@ -7597,6 +7599,19 @@ mod tests {
                 c.markdown_divider();
             }
             c.markdown_inline_shortcut();
+        }
+    }
+
+    #[test]
+    fn ordered_marker_committed_together_continues_on_enter() {
+        for marker in ["1. ", "１．　", "1。 "] {
+            let mut c = doc("<title>T</title><p></p>");
+            c.sel = Selection::caret(Pos::new(id(&c, 1), 0));
+            c.insert_text(marker);
+            assert!(c.markdown_block_shortcut());
+            c.insert_text("测试");
+            c.enter();
+            assert!(matches!(c.kind_of(c.sel.head.block), Some(BlockKind::Ordered { seq: None })));
         }
     }
 
