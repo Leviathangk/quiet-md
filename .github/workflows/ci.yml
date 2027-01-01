@@ -7,6 +7,10 @@ on:
     - cron: '0 7 * * *'
   workflow_dispatch:
     inputs:
+      all_platforms:
+        description: Build all release packages
+        type: boolean
+        default: false
       intel_mac:
         description: Also package Intel Mac (release branches only)
         type: boolean
@@ -42,6 +46,7 @@ jobs:
       pull-requests: read
     outputs:
       full: ${{ steps.gate.outputs.full }}
+      packages: ${{ steps.packages.outputs.packages }}
       release: ${{ steps.packages.outputs.release }}
       intel: ${{ steps.packages.outputs.intel }}
       linux: ${{ steps.packages.outputs.linux }}
@@ -80,11 +85,20 @@ jobs:
 
       - id: packages
         env:
+          ALL: ${{ inputs.all_platforms }}
           INTEL: ${{ inputs.intel_mac }}
           LINUX: ${{ inputs.linux }}
           ANDROID: ${{ inputs.android_apk }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/release/?* ]]; then
+            scope=desktop
+            if [[ "$ALL" == true ]]; then
+              INTEL=true LINUX=true ANDROID=true
+              scope=full
+            elif [[ "$INTEL" == true || "$LINUX" == true || "$ANDROID" == true ]]; then
+              scope=custom
+            fi
+            echo "packages=$scope" | tee -a "$GITHUB_OUTPUT"
             echo "release=true" >> "$GITHUB_OUTPUT"
             echo "intel=$INTEL" >> "$GITHUB_OUTPUT"
             echo "linux=$LINUX" >> "$GITHUB_OUTPUT"
