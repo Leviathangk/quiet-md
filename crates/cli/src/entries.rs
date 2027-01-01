@@ -23,13 +23,24 @@ impl Session {
     /// The document or folder `spec` names. A document made in this run is
     /// `not_yet`; a top-level folder is `top_folder` (`quiet folders` handles those).
     pub(crate) fn item_at(&mut self, spec: &str, rev: Option<&str>) -> R<Item> {
+        self.resolve_item(spec, rev, true)
+    }
+
+    // Commands that work on document contents need the file even when the
+    // sidebar represents it and its parent as one row. A trailing / stays a folder.
+    fn document_item(&mut self, a: &Value) -> R<Item> {
+        self.resolve_item(need(a, "doc")?, arg(a, "rev"), false)
+    }
+
+    fn resolve_item(&mut self, spec: &str, rev: Option<&str>, row: bool) -> R<Item> {
         let s = spec.trim();
         let folder_only = s.len() > 1 && s.ends_with('/');
         let doc = if folder_only { None } else if self.docs.iter().any(|d| d.key == s || d.path == s.trim_matches('/')) { Some(Ok(String::new())) } else { Some(self.find_entry(s)) };
         match doc {
             Some(Ok(id)) => {
                 // A folder's 正文 is its folder's row.
-                if let Some(f) = self.entries.iter().find(|e| !id.is_empty() && e.note.as_deref() == Some(id.as_str())).cloned() { return Ok(self.item_of(&f)); }
+                if !id.is_empty() && let Some(f) = self.entries.iter().find(|e| e.note.as_deref() == Some(id.as_str()))
+                    && (row || !f.meta.kind.is_doc()) { return Ok(self.item_of(f)); }
                 let mut a = json!({ "doc": s });
                 if let Some(r) = rev { a["rev"] = json!(r); }
                 let i = self.doc_arg(&a)?;
@@ -238,7 +249,7 @@ impl Session {
     /// A document's own settings the app keeps: 文档图标 and 封面 in the file; 页宽, 阅读模式,
     /// 显示引用列表, the pinned 目录 and the 文档信息 row in the library's index. Read, or set at commit.
     pub(crate) fn props(&mut self, a: &Value) -> R<Value> {
-        let it = self.item(a)?;
+        let it = self.document_item(a)?;
         if it.kind == "folder" { return Err(fail("bad_args", format!("{} is a folder; these belong to a document", it.path))); }
         let i = self.doc_arg(&json!({ "doc": it.id }))?;
         let width = match arg(a, "width") {
@@ -318,11 +329,15 @@ impl Session {
 
     /// 转换为 Markdown / 转换为 Quiet 文档: what would be lost is listed first, and `force` goes ahead.
     pub(crate) fn convert(&mut self, a: &Value) -> R<Value> {
-        let it = self.item(a)?;
+        let it = self.document_item(a)?;
         let markdown = match arg(a, "to") { Some("md" | "markdown") => true, Some("doc" | "quiet" | "xml") => false, x => return Err(fail("usage", format!("to: {x:?}; use md or doc"))) };
         if !matches!(it.kind, "doc" | "md") { return Err(fail("bad_args", format!("{} is a {}: only documents convert", it.path, it.kind))); }
         if (it.kind == "md") == markdown { return Ok(json!({ "path": it.path, "to": if markdown { "md" } else { "doc" }, "unchanged": true })); }
         let i = self.doc_arg(&json!({ "doc": it.id }))?;
+        // Match Store::convert, including in a dry run.
+        if markdown && self.entries.iter().any(|e| e.top == it.top && e.note.as_deref() == Some(it.id.as_str())) {
+            return Err(fail("bad_args", format!("{} is a folder's body document and cannot convert to Markdown", it.path)));
+        }
         let lost: Vec<fdl_core::api::convert::markdown::Loss> = if markdown { fdl_core::api::convert::markdown::losses(&self.docs[i].doc) } else { vec![] };
         let names: Vec<String> = lost.iter().map(|l| snake(&format!("{l:?}"))).collect();
         if !names.is_empty() && !flag_of(a, "force") && !flag_of(a, "dry_run") {
@@ -428,7 +443,7 @@ impl Session {
     /// `assets/`); a 画板 as SVG or `.excalidraw`. Writes outside the library at once.
     pub(crate) fn export(&mut self, a: &Value) -> R<Value> {
         if self.sandbox { return Err(fail("sandbox", "a script cannot write files outside the library").hint("export from the shell: quiet export DOC --to FILE")); }
-        let it = self.item(a)?;
+        let it = self.document_item(a)?;
         let to = std::path::absolute(need(a, "to")?).map_err(|e| fail("bad_args", e.to_string()))?;
         let ext = to.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
         let all = flag_of(a, "all");

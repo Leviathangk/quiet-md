@@ -35,7 +35,7 @@ pub(crate) fn local_path(url: &str) -> Option<PathBuf> {
     if url.chars().any(char::is_control) { return None }
     if let Some(rest) = url.get(..7).filter(|p| p.eq_ignore_ascii_case("file://")).map(|_| &url[7..]) {
         // `file:///Users/…`, `file://localhost/…`; `file:///C:/…` on Windows; `file://server/share` a share
-        let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+        let rest = if rest.get(..10).is_some_and(|p| p.eq_ignore_ascii_case("localhost/")) { &rest[9..] } else { rest };
         let rest = rest.split(['?', '#']).next().unwrap_or("");
         let path = fdl_core::paths::percent_decode(rest);
         if path.is_empty() { return None }
@@ -74,7 +74,9 @@ pub(crate) fn link_input(s: &str) -> Option<String> {
 
 /// `file:///…` for a path, encoded as a Markdown link needs it (a space, brackets, `%`, `#`, `?`).
 pub(crate) fn file_url(p: &Path) -> String {
-    let s = p.to_string_lossy().replace('\\', "/");
+    let s = p.to_string_lossy();
+    // A backslash inside a native Unix path is part of the file name (#986).
+    let s = if cfg!(unix) && s.starts_with('/') { s.into_owned() } else { s.replace('\\', "/") };
     // `C:/…` → `file:///C:/…`; a share's `//server/…` → `file://server/…`
     let s = if windows_drive(&s) { format!("/{s}") } else if let Some(share) = s.strip_prefix("//") { share.to_string() } else { s };
     format!("file://{}", encode(&s))
@@ -84,6 +86,7 @@ fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
+            '\\' => out.push_str("%5C"),
             ' ' => out.push_str("%20"), '%' => out.push_str("%25"), '#' => out.push_str("%23"), '?' => out.push_str("%3F"),
             '(' => out.push_str("%28"), ')' => out.push_str("%29"), '<' => out.push_str("%3C"), '>' => out.push_str("%3E"),
             c => out.push(c),
@@ -130,6 +133,20 @@ pub fn follow(cx: &mut gpui::App, url: &str) -> bool { FOLLOW.get().is_some_and(
 mod tests {
     use super::{Kind, app_scheme, file_url, kind, link_input, local_path, shown};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn local_hosts_match_only_the_full_authority() {
+        assert_eq!(local_path("FILE://LOCALHOST/目录/周%23报.md?v=3#一%20二"), Some(PathBuf::from("/目录/周#报.md")));
+        assert_eq!(local_path("file://localhost2/share/a.md"), Some(PathBuf::from("//localhost2/share/a.md")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_file_url_keeps_literal_backslashes_and_percent_sequences() {
+        let path = Path::new(r"/tmp/图\纸 #1 (50%) %20.md");
+        assert_eq!(local_path(&file_url(path)).as_deref(), Some(path));
+        assert_eq!(file_url(Path::new(r"C:\work\a.png")), "file:///C:/work/a.png");
+    }
 
     #[test]
     fn links_say_what_they_open() {

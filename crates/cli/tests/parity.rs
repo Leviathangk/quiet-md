@@ -253,6 +253,38 @@ fn versions_are_saved_named_deleted_and_copied() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
+#[test]
+fn folder_body_paths_keep_sibling_and_markdown_namesakes_distinct() {
+    let lib = library(&[]);
+    ok(&lib, &["mkdir", "Plan"]);
+    ok(&lib, &["new", "Plan", "--in", "Plan", "--md", "Folder body"]);
+    std::fs::write(lib.join("Plan/Plan.md"), "Markdown child").unwrap();
+    std::fs::write(lib.join("Plan.md"), "Outside sibling").unwrap();
+    for (spec, text) in [("Plan/", "Folder body"), ("Plan/Plan.xml", "Folder body"),
+        ("Plan/Plan.md", "Markdown child"), ("Plan.md", "Outside sibling")] {
+        assert!(ok(&lib, &["read", spec]).contains(text), "{spec}");
+    }
+    ok(&lib, &["props", "Plan/Plan.xml", "--width", "wide"]);
+    let props = json(&lib, &["props", "Plan/Plan.xml"]);
+    assert_eq!(props["path"], "Plan/Plan.xml");
+    assert_eq!(props["width"], "wide");
+    assert_ne!(json(&lib, &["props", "Plan/Plan.md"])["width"], "wide");
+    assert_eq!(fails(&lib, &["props", "Plan/"]).0, "bad_args");
+    assert_eq!(json(&lib, &["info", "Plan/Plan.xml"])["kind"], "folder");
+    let file = lib.with_extension("md");
+    ok(&lib, &["export", "Plan/Plan.xml", "--to", file.to_str().unwrap()]);
+    assert!(std::fs::read_to_string(file).unwrap().contains("Folder body"));
+    let before = std::fs::read(lib.join("Plan/Plan.xml")).unwrap();
+    let out = quiet(&lib, &["convert", "Plan/Plan.xml", "--to", "md", "--force"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("body document"));
+    assert_eq!(std::fs::read(lib.join("Plan/Plan.xml")).unwrap(), before);
+    assert_eq!(std::fs::read_to_string(lib.join("Plan/Plan.md")).unwrap(), "Markdown child");
+    ok(&lib, &["rename", "Plan/Plan.xml", "Next"]);
+    assert!(ok(&lib, &["read", "Next/Next.xml"]).contains("Folder body"));
+    assert_eq!(std::fs::read_to_string(lib.join("Next/Plan.md")).unwrap(), "Markdown child");
+    assert_eq!(std::fs::read_to_string(lib.join("Plan.md")).unwrap(), "Outside sibling");
+}
+
 /// 文档信息, a document's own settings (图标, 封面, 页宽, 阅读模式 …) and 转换为 Markdown.
 #[test]
 fn info_props_and_convert() {

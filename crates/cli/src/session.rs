@@ -329,7 +329,15 @@ impl Session {
         let spec = &spec.trim().trim_end_matches('/').to_string();
         // A folder holding a document of its own name (its 正文): that document, so the folder and the
         // page that introduces it are one thing to name (`审核/周报/` that folder's, before a `审核/周报.xml`).
-        let own = |me: &Self| s.rsplit('/').next().filter(|n| !n.is_empty() && !s.ends_with(&format!("{n}/{n}"))).and_then(|n| me.find_entry(&format!("{s}/{n}")).ok());
+        let own = |me: &Self| {
+            // X/X.xml and X/X.md can both exist. A stem lookup is then ambiguous:
+            // use the exact folder's body before falling back to a sibling X.xml.
+            if let Ok(Some((k, rel))) = me.split_top(spec)
+                && let Some(id) = me.entries.iter().find(|e| e.top == k && e.meta.rel == rel && e.meta.kind.is_doc()).and_then(|e| e.note.as_ref()) {
+                return Some(id.clone());
+            }
+            s.rsplit('/').next().filter(|n| !n.is_empty() && !s.ends_with(&format!("{n}/{n}"))).and_then(|n| me.find_entry(&format!("{s}/{n}")).ok())
+        };
         if folder && let Some(id) = own(self) { return Ok(id); }
         // An id finds its document in whichever top-level folder it is (W14).
         if let Some(e) = self.docs_list().find(|e| e.id == s) { return Ok(e.id.clone()); }
