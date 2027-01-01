@@ -235,7 +235,7 @@ fn named_items(src: &str, keys: &[&str], tag: bool) -> Vec<String> {
     for p in parse(src).into_iter().filter(|p| keys.contains(&p.key.as_str())) {
         for i in p.value.items() {
             // Obsidian's older `tags: a, b` (and `a b`) are several
-            let parts: Vec<&str> = if tag { i.split([',', ' ']).collect() } else { vec![i.as_str()] };
+            let parts: Vec<&str> = if tag { i.split(|c: char| c == ',' || c.is_whitespace()).collect() } else { vec![i.as_str()] };
             for t in parts {
                 let t = t.trim();
                 let t = if tag { t.trim_start_matches('#') } else { t };
@@ -294,8 +294,9 @@ fn key_of(line: &str) -> Option<(String, usize)> {
     if line.starts_with([' ', '\t', '#', '-', '\r', '\n']) || line.starts_with("---") || line.is_empty() { return None }
     if line.starts_with(['"', '\'']) {
         let close = closing_quote(line)?;
-        if !line[close + 1..].starts_with(':') { return None }
-        return Some((unquote(&line[..=close])?, close + 1));
+        let tail = line[close + 1..].trim_start_matches([' ', '\t']);
+        if !tail.starts_with(':') { return None }
+        return Some((unquote(&line[..=close])?, line.len() - tail.len()));
     }
     let b = line.as_bytes();
     let colon = (0..b.len()).find(|&i| b[i] == b':' && b.get(i + 1).is_none_or(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r')))?;
@@ -329,6 +330,9 @@ fn value_of(rest: &str, more: &[&str]) -> Option<Value> {
             _ => {}
         }
     }
+    if more.is_empty() && let Some(flow) = rest.trim().strip_prefix('[') {
+        return flow_items(flow).map(Value::List)
+    }
     let first = uncomment(rest.trim());
     if !more.is_empty() {
         if !first.is_empty() { return None }
@@ -345,11 +349,6 @@ fn value_of(rest: &str, more: &[&str]) -> Option<Value> {
         return Some(Value::List(items));
     }
     if first.is_empty() || first == "~" || first == "null" { return Some(Value::Text(String::new())) }
-    if let Some(inner) = first.strip_prefix('[') {
-        let inner = inner.strip_suffix(']')?;
-        if inner.trim().is_empty() { return Some(Value::List(vec![])) }
-        return split_flow(inner)?.into_iter().map(|i| item_of(i.trim())).collect::<Option<Vec<_>>>().map(Value::List);
-    }
     if first.starts_with(['{', '&', '*', '!', '|', '>', '%', '@', '`']) { return None }
     if first.starts_with(['"', '\'']) { return unquote(first).map(Value::Text) }
     Some(match first {
@@ -366,24 +365,26 @@ fn value_of(rest: &str, more: &[&str]) -> Option<Value> {
 /// A list item: a word or a quoted string, nothing nested.
 fn item_of(s: &str) -> Option<String> {
     if s.starts_with(['"', '\'']) { return unquote(s) }
-    (!s.starts_with(['[', '{', '&', '*', '!', '|', '>', '%', '@', '`', '-', '#']) && !s.contains(": ")).then(|| s.to_string())
+    (!s.starts_with(['[', '{', '&', '*', '!', '|', '>', '%', '@', '`', '#']) && s != "-" && !s.starts_with("- ") && !s.starts_with("-\t") && !s.contains(": ")).then(|| s.to_string())
 }
 
-/// A flow list's items (between its brackets), split at commas outside quotes; None for one nested.
-fn split_flow(s: &str) -> Option<Vec<&str>> {
+/// After the opening bracket. Only a quote at the start of an item opens a string.
+fn flow_items(mut s: &str) -> Option<Vec<String>> {
     let mut out = vec![];
-    let (mut start, mut quote) = (0, None);
-    for (i, c) in s.char_indices() {
-        match (quote, c) {
-            (None, '"' | '\'') => quote = Some(c),
-            (Some(q), c) if c == q => quote = None,
-            (None, '[' | ']' | '{' | '}') => return None,
-            (None, ',') => { out.push(&s[start..i]); start = i + 1; }
-            _ => {}
+    loop {
+        s = s.trim_start();
+        if let Some(tail) = s.strip_prefix(']') {
+            let comment = tail.starts_with([' ', '\t']) && tail.trim_start().starts_with('#');
+            return (tail.trim().is_empty() || comment).then_some(out)
         }
+        let quoted = s.starts_with(['"', '\'']);
+        let end = if quoted { closing_quote(s)? + 1 } else { s.find([',', ']'])? };
+        let item = s[..end].trim_end();
+        if item.is_empty() || !quoted && (item.contains(['[', '{', '}']) || uncomment(item) != item) { return None }
+        out.push(item_of(item)?);
+        s = s[end..].trim_start();
+        if !s.starts_with(']') { s = s.strip_prefix(',')?; }
     }
-    out.push(&s[start..]);
-    Some(out)
 }
 
 /// A plain value without its ` # comment`.
@@ -391,7 +392,7 @@ fn uncomment(s: &str) -> &str {
     if s.starts_with(['"', '\'']) {
         return match closing_quote(s) { Some(i) if s[i + 1..].trim_start().starts_with('#') && s[i + 1..].starts_with([' ', '\t']) => &s[..=i], _ => s };
     }
-    match s.find(" #") { Some(i) => s[..i].trim_end(), None => if s.starts_with('#') { "" } else { s } }
+    match s.find(" #").into_iter().chain(s.find("\t#")).min() { Some(i) => s[..i].trim_end(), None => if s.starts_with('#') { "" } else { s } }
 }
 
 fn unquote(s: &str) -> Option<String> {
@@ -425,21 +426,32 @@ pub fn is_number(s: &str) -> bool {
 
 pub fn is_date(s: &str) -> bool {
     let b = s.as_bytes();
-    b.len() == 10 && b[4] == b'-' && b[7] == b'-' && [0, 1, 2, 3, 5, 6, 8, 9].iter().all(|&i| b[i].is_ascii_digit())
-        && (1..=12).contains(&s[5..7].parse::<u8>().unwrap_or(0)) && (1..=31).contains(&s[8..10].parse::<u8>().unwrap_or(0))
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' || ![0, 1, 2, 3, 5, 6, 8, 9].iter().all(|&i| b[i].is_ascii_digit()) { return false }
+    let month = s[5..7].parse().unwrap_or(0);
+    (1..=12).contains(&month) && (1..=crate::time::days_in_month(s[..4].parse().unwrap_or(0), month)).contains(&s[8..].parse().unwrap_or(0))
 }
 
 pub fn is_datetime(s: &str) -> bool {
     if s.len() < 16 || !s.is_char_boundary(10) || !is_date(&s[..10]) || !matches!(s.as_bytes()[10], b'T' | b' ') { return false }
+    let pair = |v: &str, max: u8| v.len() == 2 && v.bytes().all(|b| b.is_ascii_digit()) && v.parse::<u8>().is_ok_and(|n| n <= max);
     let t = &s[11..];
-    let b = t.as_bytes();
-    b.len() >= 5 && b[2] == b':' && b[..2].iter().chain(&b[3..5]).all(u8::is_ascii_digit)
-        && t[5..].bytes().all(|c| c.is_ascii_digit() || matches!(c, b':' | b'.' | b'+' | b'-' | b'Z'))
+    let clock = if let Some(i) = t.find(['+', '-']) {
+        let offset = &t[i + 1..];
+        let Some(hours) = offset.get(..2) else { return false };
+        let minutes = &offset[2..];
+        if !pair(hours, 23) || !minutes.is_empty() && !pair(minutes.strip_prefix(':').unwrap_or(minutes), 59) { return false }
+        &t[..i]
+    } else { t.strip_suffix('Z').unwrap_or(t) };
+    let mut parts = clock.split(':');
+    if !pair(parts.next().unwrap_or(""), 23) || !pair(parts.next().unwrap_or(""), 59) { return false }
+    let Some(seconds) = parts.next() else { return true };
+    let (whole, fraction) = seconds.split_once('.').map_or((seconds, None), |(a, b)| (a, Some(b)));
+    parts.next().is_none() && pair(whole, 59) && fraction.is_none_or(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// A key as YAML writes it: as is when that reads back the same, else quoted.
 fn key_text(key: &str) -> String {
-    if key_of(&format!("{key}: x")).is_some_and(|(k, _)| k == key) { key.to_string() } else { quoted(key) }
+    if !key.contains(['\n', '\r', '\t']) && key_of(&format!("{key}: x")).is_some_and(|(k, _)| k == key) { key.to_string() } else { quoted(key) }
 }
 
 /// `value` under `keyed` (the key's text, as written), one line break after.
@@ -473,7 +485,7 @@ fn scalar(s: &str) -> String {
 /// stays a plain `2024`, as Obsidian writes it), else as `scalar` writes it.
 fn item_text(s: &str) -> String {
     let plain = !s.is_empty() && s.trim() == s && !s.contains(['\n', '\r', '\t']) && !s.contains(" #") && !s.ends_with(':')
-        && !s.starts_with(['?', ':', ',', ']', '}']) && !matches!(s, "~" | "null" | "Null" | "NULL") && item_of(s).as_deref() == Some(s);
+        && !s.starts_with(['?', ':', ',', ']', '}', '-']) && !matches!(s, "~" | "null" | "Null" | "NULL") && item_of(s).as_deref() == Some(s);
     if plain { s.to_string() } else { scalar(s) }
 }
 
@@ -512,6 +524,74 @@ mod tests {
             let filled = set(&yaml, "日期", &Value::typed(kind, day));
             assert_eq!(filled, format!("日期: {day}\r\nother: 1\r\n"));
             assert_eq!(set(&filled, "日期", &empty), yaml);
+        }
+    }
+
+    #[test]
+    fn line_breaks_in_keys_never_create_extra_properties() {
+        let key = "one\nother";
+        let yaml = set("", key, &Value::Text("ok".into()));
+        assert_eq!(values(&yaml), [(key.to_string(), Value::Text("ok".into()))]);
+        assert_eq!(yaml.lines().count(), 1);
+    }
+
+    #[test]
+    fn a_quoted_key_can_have_space_before_the_colon() {
+        let s = "'key: x'  : old\r\nother: 1\r\n";
+        assert_eq!(set(s, "key: x", &Value::Text("new".into())), "'key: x'  : new\r\nother: 1\r\n");
+    }
+
+    #[test]
+    fn trailing_commas_do_not_add_list_items() {
+        assert_eq!(get("x: [a, '', ]", "x").unwrap().value.items(), ["a", ""]);
+        assert!(matches!(get("x: [a,,b]", "x").unwrap().value, Value::Raw(_)));
+    }
+
+    #[test]
+    fn flow_aliases_split_only_between_complete_items() {
+        assert_eq!(aliases(r#"aliases: [O'Brien, "a\",b", 'I''m, here']"#), ["O'Brien", "a\",b", "I'm, here"]);
+    }
+
+    #[test]
+    fn a_hash_inside_a_quoted_alias_is_not_a_comment() {
+        assert_eq!(aliases("aliases: ['Issue #7', \"A #B\"] # note"), ["Issue #7", "A #B"]);
+        for raw in ["[one, [two]]", "[a, b] extra", "[a, b", "[a, 'b]", "[a # comment]"] {
+            assert!(matches!(get(&format!("x: {raw}"), "x").unwrap().value, Value::Raw(_)), "{raw}");
+        }
+    }
+
+    #[test]
+    fn negative_numbers_in_lists_are_not_nested_sequences() {
+        assert_eq!(get("x:\n  - -1\n  - 2", "x").unwrap().value.items(), ["-1", "2"]);
+        assert!(matches!(get("x:\n  - - nested", "x").unwrap().value, Value::Raw(_)));
+    }
+
+    #[test]
+    fn tab_separated_comments_do_not_become_part_of_values() {
+        assert_eq!(get("x: 42\t# count", "x").unwrap().value, Value::Number("42".into()));
+        assert_eq!(aliases("aliases: [a#b, c]\t# names"), ["a#b", "c"]);
+    }
+
+    #[test]
+    fn legacy_tag_strings_split_on_whitespace() {
+        assert_eq!(tags("tags: a\tb　c, # comment"), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn impossible_calendar_dates_stay_text() {
+        for day in ["1900-02-29", "2027-02-29", "2026-04-31"] {
+            assert_eq!(Value::typed(Kind::Date, day), Value::Text(day.into()));
+        }
+        assert!(is_date("2000-02-29") && is_date("2024-02-29"));
+    }
+
+    #[test]
+    fn impossible_clock_times_stay_text() {
+        for time in ["24:30", "12:60", "00:00:99", "14:00+88:00", "12:34ZZ"] {
+            assert!(!is_datetime(&format!("2026-01-01T{time}")), "{time}");
+        }
+        for time in ["00:00", "23:59:59.123Z", "08:00+08:00", "09:00:00-0330"] {
+            assert!(is_datetime(&format!("2026-01-01T{time}")), "{time}");
         }
     }
 
