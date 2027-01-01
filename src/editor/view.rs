@@ -421,6 +421,7 @@ pub struct Editor {
     /// Code blocks' language buttons, window bounds as last drawn: the language menu hangs from them.
     pub(super) lang_btns: Rc<RefCell<HashMap<BlockId, Bounds<Pixels>>>>,
     pub(super) img: super::image::ImageUi,
+    pub(super) chart: Option<super::chart::Session>,
     pub(super) cd: super::countdown::CdUi,
     pub(super) boards: super::board::BoardUi,
     pub(super) datatables: super::datatable::DataTablesUi,
@@ -623,6 +624,8 @@ fn looks_like_url(q: &str) -> bool {
 
 impl Editor {
     pub fn new(doc: Document, modified: u64, page_width: Option<PageWidth>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        #[cfg(not(target_family = "wasm"))]
+        crate::mermaid::prepare_fonts(&doc, cx);
         let color_field = cx.new(|cx| TextField::new("#3370FF", cx));
         let link_field = cx.new(|cx| {
             let mut f = TextField::new("粘贴或输入链接", cx);
@@ -852,6 +855,7 @@ impl Editor {
             captions: HashMap::new(),
             caption_editing: None,
             lang_btns: Rc::default(),
+            chart: None,
             img: super::image::ImageUi::new(window.window_handle(), cx),
             file: super::file::FileUi::new(),
             heading_orders: Default::default(),
@@ -1115,6 +1119,12 @@ impl Editor {
         self.wiki_on_leave();
         self.keep_out_of_title();
         if reveal { self.core.reveal_caret(); }
+        // A diagram has no inline caret. Arrow navigation selects it as a unit.
+        if self.source_index.is_none() && !self.core.in_block_mode() && self.core.cell_sel.is_none()
+            && self.core.sel.is_collapsed() && self.core.block(self.core.sel.head.block).is_some_and(super::chart::is_chart)
+        {
+            self.core.select_block(self.core.sel.head.block);
+        }
         // A folded code block opens once the caret is inside it.
         if reveal && !self.core.in_block_mode() && self.core.set_code_folded(self.core.sel.head.block, false) {
             self.keep_read_only_fold();
@@ -1837,6 +1847,7 @@ impl Editor {
         self.last_lang = lang.to_string();
         self.close_menu_focus(window, cx);
         self.changed(window, cx);
+        if lang == crate::mermaid::LANG && self.core.len_of(block) == 0 { self.edit_chart(block, window, cx); }
     }
 
     pub fn open_lang_menu(&mut self, block: BlockId, window: &mut Window, cx: &mut Context<Self>) {
@@ -2613,6 +2624,11 @@ impl Editor {
             return self.save_crop(true, window, cx);
         }
         if self.core.in_block_mode() {
+            if let Some(sel) = self.core.block_sel && sel.anchor == sel.head && self.source_index.is_none()
+                && self.core.block(sel.head).is_some_and(super::chart::is_chart)
+            {
+                return self.edit_chart(sel.head, window, cx);
+            }
             self.core.enter_from_block_sel();
         } else if self.core.is_code(self.core.sel.head.block) && self.core.sel.is_collapsed() {
             // Newline keeps the current line's indentation.
@@ -3083,6 +3099,9 @@ impl Editor {
             self.slash = None;
             if over_blocks { self.core.end_group(); }
             return self.insert_files(&files, target, None, window, cx);
+        } else if rich_target && let Some(s) = text.as_deref().filter(|s| crate::paste::has_mermaid_fence(s)) {
+            // A browser may also put a syntax-highlighted <pre> on the clipboard.
+            self.core.paste_markdown(s);
         } else if let Some(b) = html.filter(|b| !restates(b)) {
             let remote = super::image::pasted_remote(&b);
             if fake.is_none() { super::image::note_pasted_page(&remote, crate::clipboard::clipboard_source_url(item.as_ref())); }
@@ -4514,7 +4533,7 @@ fn guard<A: Action, F: Fn(&mut Editor, &A, &mut Window, &mut Context<Editor>) + 
     f: F,
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
     cx.listener(move |e, a: &A, w, cx| {
-        if e.cd.dialog.is_none() && !e.tables_focused(w, cx) && !e.html_focus.as_ref().is_some_and(|f| f.is_focused(w)) {
+        if e.chart.is_none() && e.cd.dialog.is_none() && !e.tables_focused(w, cx) && !e.html_focus.as_ref().is_some_and(|f| f.is_focused(w)) {
             e.restore_multi_ime();
             f(e, a, w, cx)
         } else {

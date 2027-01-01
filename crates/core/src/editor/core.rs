@@ -5305,6 +5305,13 @@ impl Core {
         let p = self.delete_selection_inner();
         let mut blocks: Vec<Block> = blocks.iter().map(|b| b.fresh_ids()).collect();
         self.pasted_comments(&mut blocks);
+        // A pasted diagram is a single object. The following paragraph receives
+        // the trailing text and caret, just as it does after an image.
+        if p.block != TITLE && !self.is_code(p.block) && blocks.last().is_some_and(|b|
+            matches!(&b.kind, BlockKind::Code { lang, show_code: false, .. } if lang == "Mermaid"))
+        {
+            blocks.push(Block::text(""));
+        }
         let is_plain = |b: &Block| matches!(b.kind, BlockKind::Text) && b.children.is_empty();
         if p.block == TITLE {
             // Only the first block's text goes into the title; the rest
@@ -7405,6 +7412,50 @@ mod tests {
         c.paste_text("1\n2\n3");
         assert_eq!(xml(&c), "<title>T</title>\n<p>x1</p>\n<p>2</p>\n<p>3y</p>\n");
         assert_eq!(c.sel.head.offset, 1);
+    }
+
+    #[test]
+    fn mermaid_paste_leaves_the_caret_outside_the_source() {
+        let fence = "```mermaid\nflowchart LR\n  A --> B\n```";
+        for (text, offset) in [("", 0), ("ab", 1)] {
+            let mut c = doc(&format!("<title>T</title><p>{text}</p>"));
+            c.sel = Selection::caret(Pos::new(id(&c, 1), offset));
+            let before = xml(&c);
+            c.paste_markdown(fence);
+            let chart = &c.doc.blocks[offset];
+            assert!(matches!(&chart.kind, BlockKind::Code { lang, show_code: false, .. } if lang == "Mermaid"));
+            assert_eq!(chart.text.text, "flowchart LR\n  A --> B");
+            assert_eq!(c.sel.head, Pos::new(c.doc.blocks[offset + 1].id, 0));
+            assert_eq!(c.doc.blocks[offset + 1].text.text, &text[offset..]);
+            c.undo();
+            assert_eq!(xml(&c), before);
+        }
+    }
+
+    #[test]
+    fn mermaid_paste_preserves_fences_and_surrounding_prose() {
+        let mut c = doc("<title>T</title><p></p>");
+        c.sel = Selection::caret(Pos::new(id(&c, 1), 0));
+        c.paste_markdown("Before\n\n~~~Mermaid\nmindmap\n  root((Quiet))\n~~~\n\nAfter");
+        assert_eq!(c.doc.blocks.len(), 3);
+        assert_eq!(c.doc.blocks[0].text.text, "Before");
+        assert_eq!(c.doc.blocks[2].text.text, "After");
+        assert_eq!(c.sel.head, Pos::new(c.doc.blocks[2].id, 5));
+        let md = crate::markdown::to_markdown(&c.doc);
+        assert!(md.contains("```mermaid\nmindmap\n  root((Quiet))\n```"), "{md}");
+        let again = crate::markdown::parse_file(&md, "T", None);
+        assert!(again.blocks.iter().any(|b| matches!(&b.kind, BlockKind::Code { lang, .. } if lang == "Mermaid")
+            && b.text.text == "mindmap\n  root((Quiet))"));
+    }
+
+    #[test]
+    fn mermaid_paste_inside_source_is_literal() {
+        let mut c = doc("<title>T</title><pre lang=\"rust\"><code>let</code></pre>");
+        c.sel = Selection::caret(Pos::new(id(&c, 1), 3));
+        let fence = "```mermaid\nflowchart LR\n A --> B\n```";
+        c.paste_markdown(fence);
+        assert_eq!(c.doc.blocks.len(), 1);
+        assert_eq!(c.doc.blocks[0].text.text, format!("let{fence}"));
     }
 
     #[test]

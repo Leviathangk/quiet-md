@@ -447,7 +447,7 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
     }
 }
 
-const MARKDOWN: &[&str] = &["# 标题\n\n- 一\n  - 二\n1. 三\n\n> [!tip] 提示\n> 内容", "| a | b |\n| :- | -: |\n| 1 | 2 |", "```rust\nfn x() {}\n```", "- [ ] 待办\n- [x] 完成",
+const MARKDOWN: &[&str] = &["```mermaid\nmindmap\n  root((Quiet))\n    Draft\n```", "# 标题\n\n- 一\n  - 二\n1. 三\n\n> [!tip] 提示\n> 内容", "| a | b |\n| :- | -: |\n| 1 | 2 |", "```rust\nfn x() {}\n```", "- [ ] 待办\n- [x] 完成",
     "$$\nx^2\n$$", "**粗** *斜* ~~删~~ `码` [链](https://a.b) $y$", "---", "![图](https://x/y.png)", "a[^1]\n\n[^1]: 注", "<b>html</b>", "> 引\n>\n> 二段"];
 
 fn random_color(rng: &mut Rng) -> Option<ColorName> {

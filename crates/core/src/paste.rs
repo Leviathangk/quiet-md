@@ -1979,6 +1979,12 @@ fn divider(line: &str) -> bool {
     n == 3 || (first == '-' && n > 3)
 }
 
+/// Prefer a Mermaid fence to the syntax-highlighted HTML a browser copies with it.
+pub fn has_mermaid_fence(text: &str) -> bool {
+    text.lines().any(|line| fence(line).is_some_and(|(_, _, info)|
+        info.split_whitespace().next().is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))))
+}
+
 fn fence(line: &str) -> Option<(char, usize, &str)> {
     let t = line.trim_start();
     let c = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
