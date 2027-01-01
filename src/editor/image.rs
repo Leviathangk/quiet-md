@@ -2914,11 +2914,21 @@ mod tests {
                 encoder.encode_frame(image::Frame::from_parts(image::RgbaImage::from_pixel(40, 20, image::Rgba([c, 0, 0, 255])), 0, 0, image::Delay::from_numer_denom_ms(ms, 1))).unwrap();
             }
         }
-        std::fs::write(&file, bytes).unwrap();
+        assert!(super::downloaded_picture(&bytes));
+        std::fs::write(&file, &bytes).unwrap();
         let im = decode_kept(&file, 10).unwrap();
         assert_eq!((im.frame_count(), im.size(0).width.0), (2, 10));
         assert_eq!([0, 1].map(|i| { let (n, d) = im.delay(i).numer_denom_ms(); n / d }), [80, 200]);
         assert_ne!(im.as_bytes(0), im.as_bytes(1));
+
+        // A pasted picture outlives the remote cache as an animated, full-size asset.
+        let copy = super::adopt_file(&file, &dir.join("Report.assets")).unwrap();
+        assert_eq!(copy.extension().and_then(|e| e.to_str()), Some("gif"));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), bytes);
+        let full = decode_kept(&copy, 0).unwrap();
+        assert_eq!((full.frame_count(), full.size(0).width.0), (2, 40));
+        for i in 0..2 { assert_eq!(full.delay(i).numer_denom_ms(), im.delay(i).numer_denom_ms()); }
     }
 
     /// #674: an animated WebP keeps its frames and their times, shrunk like a still; a still one is one frame.
