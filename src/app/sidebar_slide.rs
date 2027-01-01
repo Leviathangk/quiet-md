@@ -8,15 +8,13 @@ use crate::sidebar::{LIST_TOP, SB_X, TOUCH_BUTTON_X, toggle_glyph};
 use crate::{shell::View, sidebar::SNAP_FOOT};
 use gpui::{prelude::FluentBuilder, *};
 use web_time::Instant;
-use crate::sidebar_slide::{Slide, reduce_motion};
+use crate::sidebar_slide::Slide;
 
 impl Workspace {
     /// The sidebar is about to be shown or hidden by hand (`set_sidebar`).
     pub(crate) fn begin_slide(&mut self, open: bool) {
         if open == self.sidebar_open { return }
-        let now = Instant::now();
-        let from = self.slide.and_then(|s| s.out(now - s.since)).unwrap_or(if open { 0. } else { 1. });
-        self.slide = (crate::prefs::motion_high() && !cfg!(mobile) && !reduce_motion()).then_some(Slide { open, from, since: now });
+        self.slide = Slide::start(open, self.slide, Instant::now(), cfg!(mobile) || crate::reduce_motion::on());
     }
 
     /// Each frame: how much of the sidebar shows while it slides; None at rest, in a phone-sized window (its drawer
