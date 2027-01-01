@@ -104,7 +104,11 @@ steps.each do |step|
   run = step["run"].to_s
   artifact = step.dig("with", "name").to_s
   if run.include?("scripts/package-windows.ps1")
-    raise unless run.match?(/if \('\$\{\{ needs.gate.outputs.release \}\}' -eq 'true'\) \{\s+& scripts\/package-windows.ps1/)
+    raise unless run.include?('innosetup-7.1.1-x64.exe') && run.include?('Get-FileHash $inno')
+    raise unless run.index("needs.gate.outputs.release") < run.index("Invoke-WebRequest") && run.index("Get-FileHash") < run.index("Start-Process")
+    raise unless run.include?('scripts/package-windows.ps1 -Iscc "$env:RUNNER_TEMP/inno7/ISCC.exe"')
+    raise unless step["env"]["QUIET_GOOGLE_DESKTOP_SECRET"].include?("needs.gate.outputs.release == 'true'")
+    raise unless step["env"]["QUIET_COMMIT"] == '${{ github.sha }}'
     raise unless run.index("scripts/check.py --full") < run.index("needs.gate.outputs.release")
     next
   end
