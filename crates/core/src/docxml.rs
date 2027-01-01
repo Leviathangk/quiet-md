@@ -77,7 +77,15 @@ fn attrs_of(e: &quick_xml::events::BytesStart) -> Result<Vec<(String, String)>> 
 
 // ---------------------------------------------------------------- parsing
 
-pub fn parse(xml: &str) -> Result<Document> {
+pub fn parse(xml: &str) -> Result<Document> { parse_document(xml, None) }
+
+/// A copied cell range carries anchors but no thread bodies. A cut can therefore
+/// reattach only to threads on the receiving page. Core checks for duplicate anchors.
+pub fn parse_for_paste(xml: &str, threads: &[Thread]) -> Result<Vec<Block>> {
+    Ok(parse_document(xml, Some(threads))?.blocks)
+}
+
+fn parse_document(xml: &str, destination: Option<&[Thread]>) -> Result<Document> {
     let nodes = parse_dom(xml)?;
     let mut doc = Document { blocks: vec![], ..Default::default() };
     let mut top = nodes;
@@ -119,7 +127,11 @@ pub fn parse(xml: &str) -> Result<Document> {
     }
     // An anchor without its thread (a file edited by hand, a thread lost) says nothing.
     if xml.contains("comment-ids") {
-        let known: std::collections::HashSet<String> = doc.comments.iter().map(|t| t.id.clone()).collect();
+        let threads = match (destination, doc.blocks.as_slice()) {
+            (Some(threads), [Block { kind: BlockKind::Table(_), .. }]) => threads,
+            _ => doc.comments.as_slice(),
+        };
+        let known: std::collections::HashSet<String> = threads.iter().map(|t| t.id.clone()).collect();
         let a = crate::comments::anchored(&doc);
         if a.iter().any(|id| !known.contains(id)) { crate::comments::strip(&mut doc, |id| !known.contains(id)); }
     }

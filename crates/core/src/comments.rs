@@ -160,9 +160,12 @@ pub fn spans_of(each: &mut dyn FnMut(&mut dyn FnMut(&Block))) -> Vec<Span> {
 }
 
 /// Ids of the threads that have an anchor in the text.
-pub fn anchored(doc: &Document) -> HashSet<String> {
+pub fn anchored(doc: &Document) -> HashSet<String> { anchored_where(doc, |_| true) }
+
+pub(crate) fn anchored_where(doc: &Document, keep: impl Fn(BlockId) -> bool) -> HashSet<String> {
     let mut out = HashSet::new();
     doc.for_each_block(|b| {
+        if !keep(b.id) { return }
         out.extend(b.comments.iter().cloned());
         for r in &b.text.runs { out.extend(r.marks.comments.iter().cloned()) }
     });

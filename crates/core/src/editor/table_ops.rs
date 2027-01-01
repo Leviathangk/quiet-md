@@ -305,7 +305,7 @@ impl Core {
     /// adding rows and columns as needed, then selects them.
     pub(super) fn paste_table_matrix(&mut self, blocks: &[Block]) -> bool {
         let mut rest = blocks.iter().filter(|b| !(matches!(b.kind, BlockKind::Text) && b.text.is_empty() && b.children.is_empty()));
-        let (Some(Block { kind: BlockKind::Table(src), .. }), None) = (rest.next(), rest.next()) else { return false };
+        let (Some(source @ Block { kind: BlockKind::Table(src), .. }), None) = (rest.next(), rest.next()) else { return false };
         let Some((table, r0, c0)) = self.grid_target() else { return false };
         let (h, w) = (src.rows.len(), src.ncols());
         if h == 0 || w == 0 {
@@ -318,8 +318,19 @@ impl Core {
             self.notice = Some("请先拆分目标区域的合并单元格再粘贴");
             return true;
         }
-        let mut src = src.clone();
-        for cell in src.rows.iter_mut().flatten() { self.pasted_comments(&mut cell.blocks); }
+        // Check all pasted cells together. Anchors in the slots about to be
+        // overwritten will not survive, including when pasting back in place.
+        let mut pasted = (*source).clone();
+        self.pasted_comments_over(std::slice::from_mut(&mut pasted), || {
+            let mut replaced = rustc_hash::FxHashSet::default();
+            for (r, c, _) in src.cells() {
+                if let Some(slot) = target.rows.get(r0 + r).and_then(|row| row.get(c0 + c)) {
+                    each_block(&slot.blocks, &mut |b| { replaced.insert(b.id); });
+                }
+            }
+            replaced
+        });
+        let BlockKind::Table(src) = pasted.kind else { return false };
         self.edit_table(table, |t| {
             while t.rows.len() < r0 + h {
                 t.insert_row(t.rows.len());
@@ -336,9 +347,8 @@ impl Core {
                 if slot.blocks.is_empty() {
                     slot.blocks.push(Block::text(""));
                 }
-                if cell.bg.is_some() {
-                    slot.bg = cell.bg.clone();
-                }
+                if cell.bg.is_some() { slot.bg.clone_from(&cell.bg); }
+                if cell.valign.is_some() { slot.valign.clone_from(&cell.valign); }
             }
         });
         self.select_cells(CellSel { table, anchor: (r0, c0), head: (r0 + h - 1, c0 + w - 1), kind: CellSelKind::Range });
@@ -697,6 +707,70 @@ mod tests {
         assert_eq!(c.doc, before);
         assert!(c.redo() && c.redo());
         assert_eq!(c.doc, painted);
+    }
+
+    #[test]
+    fn matrix_paste_moves_cut_comment_anchors_without_copying_threads() {
+        let (mut c, id) = core_with(2, 3);
+        let source = CellSel { table: id, anchor: (0, 1), head: (0, 0), kind: CellSelKind::Range };
+        let dest = CellSel { table: id, anchor: (1, 1), head: (1, 2), kind: CellSelKind::Range };
+        c.select_cells(source);
+        let thread = c.add_comment("a", RichText::plain("private reply")).unwrap();
+        let xml = crate::docxml::serialize(&Document { blocks: c.copied().unwrap().1, ..Default::default() });
+        assert!(!xml.contains("private reply"));
+        assert!(crate::comments::spans(&crate::docxml::parse(&xml).unwrap()).is_empty());
+        let foreign = crate::docxml::parse_for_paste(&xml, &[]).unwrap();
+        assert!(crate::comments::spans(&Document { blocks: foreign, ..Default::default() }).is_empty());
+        let anchors = |c: &Core| crate::comments::spans(&c.doc).into_iter().map(|s| c.cell_of(s.block).unwrap()).collect::<Vec<_>>();
+        let original = [(id, 0, 0), (id, 0, 1)];
+        assert_eq!(anchors(&c), original);
+        c.table_clear_cells();
+        assert!(anchors(&c).is_empty());
+        c.select_cells(dest);
+        c.paste_blocks(crate::docxml::parse_for_paste(&xml, &c.doc.comments).unwrap());
+        let moved = [(id, 1, 1), (id, 1, 2)];
+        assert_eq!(anchors(&c), moved);
+        assert_eq!(c.doc.comments.len(), 1);
+        assert_eq!(c.doc.comments[0].id, thread);
+        assert_eq!(text(&c, id, 1, 0), "10");
+        let saved = crate::docxml::parse(&crate::docxml::serialize(&c.doc)).unwrap();
+        assert_eq!(crate::comments::anchor_texts(&saved)[&thread], "00\n01");
+        assert!(c.undo());
+        assert!(anchors(&c).is_empty());
+        assert!(c.undo());
+        assert_eq!(anchors(&c), original);
+        assert!(c.redo() && c.redo());
+        assert_eq!(anchors(&c), moved);
+        // A second paste in place keeps both anchors. Copying elsewhere duplicates neither.
+        for sel in [dest, source] {
+            c.select_cells(sel);
+            c.paste_blocks(crate::docxml::parse_for_paste(&xml, &c.doc.comments).unwrap());
+            assert_eq!(anchors(&c), moved);
+        }
+    }
+
+    #[test]
+    fn matrix_paste_keeps_explicit_vertical_alignment_and_unspecified_destination() {
+        let (mut c, id) = core_with(2, 3);
+        c.table_mut(id).unwrap().rows[0][0].valign = Some("middle".into());
+        for cell in &mut c.table_mut(id).unwrap().rows[1] { cell.valign = Some("bottom".into()); }
+        c.select_cells(CellSel { table: id, anchor: (0, 1), head: (0, 0), kind: CellSelKind::Range });
+        let xml = crate::docxml::serialize(&Document { blocks: c.copied().unwrap().1, ..Default::default() });
+        c.select_cells(CellSel { table: id, anchor: (1, 2), head: (1, 1), kind: CellSelKind::Range });
+        let before = c.doc.clone();
+        c.paste_blocks(crate::docxml::parse(&xml).unwrap().blocks);
+        let row = &c.table(id).unwrap().rows[1];
+        assert_eq!(row[0].valign.as_deref(), Some("bottom"));
+        assert_eq!(row[1].valign.as_deref(), Some("middle"));
+        assert_eq!(row[2].valign.as_deref(), Some("bottom"));
+        assert_eq!(text(&c, id, 1, 0), "10");
+        assert_eq!(text(&c, id, 1, 1), "00");
+        assert_eq!(text(&c, id, 1, 2), "01");
+        let after = c.doc.clone();
+        assert!(c.undo());
+        assert_eq!(c.doc, before);
+        assert!(c.redo());
+        assert_eq!(c.doc, after);
     }
 
     #[test]

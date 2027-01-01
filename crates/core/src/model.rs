@@ -252,6 +252,8 @@ impl RichText {
                         out.push_str(src);
                     }
                 }
+                // U+FFFC can itself be part of a code sample, with no object attached.
+                None if m.code && m.inline.is_none() => out.push_str(&self.text[r]),
                 None => out.push_str(&self.text[r].replace('\u{fffc}', "")),
             }
         }

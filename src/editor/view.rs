@@ -3039,7 +3039,7 @@ impl Editor {
         // Into a Markdown file only what it can keep (no 高亮块, 分栏, attachments, 提醒 ...).
         let md = self.markdown;
         let keep = |b: Vec<Block>| if md { crate::markdown::keepable(b) } else { b };
-        let internal = meta.and_then(|xml| docxml::parse(&xml).ok()).map(|d| keep(d.blocks)).filter(|b| !b.is_empty());
+        let internal = meta.and_then(|xml| docxml::parse_for_paste(&xml, &self.core.doc.comments).ok()).map(keep).filter(|b| !b.is_empty());
         let plain = plain || (prefs.paste_plain && internal.is_none() && text_clip);
         // Board JSON (elements copied from a board, ours or excalidraw.com's, or a whole
         // `.excalidraw`): a 画板 block holding them, its pictures put into `.assets`.

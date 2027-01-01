@@ -1157,13 +1157,17 @@ impl Core {
         let index = block_index(&self.doc);
         let mut markers = None;
         let mut out = String::new();
+        let mut preceding_body = false;
         for u in us[si..=ei.max(si)].iter().filter(|u| u.text) {
             let Some(t) = (if u.id == TITLE { Some(&self.doc.title) } else { index.get(&u.id).map(|b| &b.text) }) else { continue };
             let a = if u.id == s.block { s.offset } else { 0 };
             let b = if u.id == e.block { e.offset } else { t.len() };
-            if !out.is_empty() {
+            // A copied selection starting at a paragraph's end includes the
+            // break even when its first slice (or several slices) is empty.
+            if !out.is_empty() || preceding_body {
                 out.push('\n');
             }
+            preceding_body = copying && u.id != TITLE;
             // Copy the marker of a whole list item, never part of a word (#861).
             if copying && a == 0 && b == t.len() && index.get(&u.id).is_some_and(|b| matches!(b.kind, BlockKind::Ordered { .. }))
                 && let Some(&marker) = markers.get_or_insert_with(|| copy_markers(&self.doc.blocks)).get(&u.id) {
@@ -4185,13 +4189,16 @@ impl Core {
     /// Pasted blocks keep no anchor of a thread that isn't this page's or that
     /// is anchored elsewhere still: copying commented words copies no comment
     /// (Feishu), cutting and pasting them moves it.
-    pub fn pasted_comments(&self, blocks: &mut [Block]) {
+    pub fn pasted_comments(&self, blocks: &mut [Block]) { self.pasted_comments_over(blocks, HashSet::default) }
+
+    pub(super) fn pasted_comments_over(&self, blocks: &mut [Block], replaced: impl FnOnce() -> HashSet<BlockId>) {
         // nothing to look up without a comment pasted (the page's took ~1 ms in a million characters)
         let mut any = false;
         each_block(blocks, &mut |b| any |= !b.comments.is_empty() || b.text.runs.iter().any(|r| !r.marks.comments.is_empty()));
         if !any { return }
         let known: std::collections::HashSet<&str> = self.doc.comments.iter().map(|t| t.id.as_str()).collect();
-        let here = crate::comments::anchored(&self.doc);
+        let replaced = replaced();
+        let here = crate::comments::anchored_where(&self.doc, |id| !replaced.contains(&id));
         crate::comments::strip_blocks(blocks, &|id: &str| !known.contains(id) || here.contains(id));
     }
 
@@ -6763,6 +6770,50 @@ mod tests {
         let (t, blocks) = c.copied().unwrap();
         assert!(!marks(&t) && t.contains("Head") && t.contains("a b") && t.contains("one"), "{t:?}");
         assert_eq!(blocks.len(), 3);
+    }
+
+    #[test]
+    fn inline_code_plain_copy_keeps_selected_paragraph_breaks_and_spaces() {
+        let mut c = doc(r#"<title>T</title><p>before</p><p></p><p><code>  &lt;x&gt; &amp; `y`  </code>after</p>"#);
+        let (first, last) = (id(&c, 1), id(&c, 3));
+        let code = "  <x> & `y`  ";
+        let start = Pos::new(first, "before".len());
+        let end = Pos::new(last, code.len());
+        let before = c.doc.clone();
+        for (anchor, head) in [(start, end), (end, start)] {
+            c.sel = Selection { anchor, head };
+            let (plain, rich) = c.copied().unwrap();
+            assert_eq!(plain, format!("\n\n{code}"));
+            let mut target = doc("<pre><code>:</code></pre>");
+            let block = id(&target, 1);
+            target.sel = Selection::caret(Pos::new(block, 1));
+            target.paste_text(&plain);
+            assert_eq!(target.text_of(block).unwrap().text, format!(":\n\n{code}"));
+            assert!(target.undo());
+            assert_eq!(target.text_of(block).unwrap().text, ":");
+            let t = &rich.last().unwrap().text;
+            assert_eq!(t.text, code);
+            assert!(t.all_marks(0..code.len(), |m| m.code));
+        }
+        c.sel = Selection { anchor: start, head: Pos::new(id(&c, 2), 0) };
+        assert_eq!(c.copied().unwrap().0, "\n");
+        assert_eq!(c.doc, before);
+    }
+
+    #[test]
+    fn inline_code_plain_copy_distinguishes_literal_characters_from_objects() {
+        let mut c = doc("<p><code>α\t中\u{fffc}\\&amp;&lt;\u{a0}β<button action=\"DuplicatePage\">复制</button></code></p>");
+        let b = id(&c, 1);
+        assert!(c.text_of(b).unwrap().runs.iter().any(|r| r.marks.inline.is_some()));
+        let literal = "\t中\u{fffc}\\&<\u{a0}";
+        let start = "α".len();
+        c.sel = Selection { anchor: Pos::new(b, start + literal.len()), head: Pos::new(b, start) };
+        let (plain, rich) = c.copied().unwrap();
+        assert_eq!(plain, literal);
+        assert_eq!(rich[0].text.text, literal);
+        assert!(rich[0].text.all_marks(0..literal.len(), |m| m.code && m.inline.is_none()));
+        c.sel = Selection { anchor: Pos::new(b, 0), head: Pos::new(b, c.len_of(b)) };
+        assert_eq!(c.copied().unwrap().0, format!("α{literal}β"));
     }
 
     #[test]
