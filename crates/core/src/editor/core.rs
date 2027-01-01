@@ -5528,7 +5528,20 @@ impl Core {
             let i = *pos.get(&id)?;
             (si..=ei).contains(&i).then_some((if i == si { s.offset } else { 0 })..(if i == ei { e.offset } else { len }))
         };
-        for id in self.selected_blocks() {
+        // A table has no unit of its own. When the selection passes over it, copy the
+        // table once in place of the consecutive units in its cells.
+        let scope = us[si].scope;
+        let mut ids = self.selected_blocks();
+        if scope == us[ei].scope {
+            for id in &mut ids {
+                if pos.get(id).is_some_and(|&i| us[i].scope != scope)
+                    && let Some(table) = self.enclosing_table_in(*id, scope) {
+                    *id = table;
+                }
+            }
+            ids.dedup();
+        }
+        for id in ids {
             let Some(b) = index.get(&id) else { continue };
             let mut b = (*b).clone();
             if let Some(r) = range(id, b.text.len()) {
@@ -6750,6 +6763,35 @@ mod tests {
         let (t, blocks) = c.copied().unwrap();
         assert!(!marks(&t) && t.contains("Head") && t.contains("a b") && t.contains("one"), "{t:?}");
         assert_eq!(blocks.len(), 3);
+    }
+
+    #[test]
+    fn copy_across_a_table_keeps_it_between_the_selected_words() {
+        let table = "<table><tr><th><p>A</p></th><th><p>B</p></th></tr><tr><td><p><b>C</b></p></td><td><p>D</p></td></tr></table>";
+        let mut c = doc(&format!("<title>T</title><p>before</p>{table}<p>after</p>"));
+        let (a, b) = (Pos::new(id(&c, 1), 2), Pos::new(id(&c, 6), 3));
+        for (anchor, head) in [(a, b), (b, a)] {
+            c.sel = Selection { anchor, head };
+            let (text, blocks) = c.copied().unwrap();
+            assert_eq!(text, "fore\nA\nB\nC\nD\naft");
+            // Through the internal clipboard, into a second page.
+            let clipboard = crate::docxml::serialize(&Document { blocks, ..Default::default() });
+            let mut dest = doc("<title>T</title><p></p>");
+            dest.sel = Selection::caret(Pos::new(id(&dest, 1), 0));
+            dest.paste_blocks(crate::docxml::parse(&clipboard).unwrap().blocks);
+            assert_eq!(xml(&dest), xml(&doc(&format!("<title>T</title><p>fore</p>{table}<p>aft</p>"))));
+        }
+    }
+
+    #[test]
+    fn copy_across_tables_keeps_each_once_and_leaves_cell_text_selections_alone() {
+        let table = "<table><tr><td><p>one</p><p>two</p></td><td><p>three</p></td></tr></table>";
+        let mut c = doc(&format!("<title>T</title><p>a</p>{table}{table}<p>b</p>"));
+        c.sel = Selection { anchor: Pos::new(id(&c, 1), 0), head: Pos::new(id(&c, 8), 1) };
+        assert_eq!(c.copied().unwrap().1, c.doc.blocks);
+        c.sel = Selection { anchor: Pos::new(id(&c, 2), 1), head: Pos::new(id(&c, 3), 2) };
+        let (_, blocks) = c.copied().unwrap();
+        assert_eq!(blocks.iter().map(|b| b.text.text.as_str()).collect::<Vec<_>>(), ["ne", "tw"]);
     }
 
     #[test]
