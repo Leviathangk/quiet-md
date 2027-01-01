@@ -69,10 +69,14 @@ fn num(v: f64) -> String {
 
 fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
+    push_escaped(&mut o, s);
+    o
+}
+
+fn push_escaped(o: &mut String, s: &str) {
     for c in s.chars() {
         match c { '&' => o.push_str("&amp;"), '<' => o.push_str("&lt;"), '>' => o.push_str("&gt;"), '"' => o.push_str("&quot;"), '\'' => o.push_str("&#39;"), _ => o.push(c) }
     }
-    o
 }
 
 /// Ids made safe for `url(#…)`.
@@ -93,7 +97,10 @@ pub fn path_data(cmds: &[PathCmd]) -> String {
     d
 }
 
-struct Ctx<'a> { background: Rgba, opacity: f64, dark: bool, ty: super::types::ElementType, files: &'a BTreeMap<String, FileData>, href: Option<&'a dyn Fn(&FileData) -> Option<String>>, defs: &'a mut String, symbols: &'a mut FxHashMap<String, ()> }
+struct Ctx<'a> {
+    background: Rgba, opacity: f64, dark: bool, ty: super::types::ElementType, files: &'a BTreeMap<String, FileData>, href: Option<&'a dyn Fn(&FileData) -> Option<String>>, defs: &'a mut String, symbols: &'a mut FxHashMap<String, ()>,
+    hrefs: FxHashMap<String, Option<std::ops::Range<usize>>>,
+}
 
 impl Ctx<'_> {
     fn rgba(&self, p: Paint) -> Rgba {
@@ -143,8 +150,8 @@ fn write_item(o: &mut String, it: &DisplayItem, cx: &mut Ctx, ed: &ElementDispla
 }
 
 fn write_image(o: &mut String, img: &ImageItem, cx: &mut Ctx, ed: &ElementDisplay) {
-    let Some(fd) = img.file_id.as_deref().and_then(|id| cx.files.get(id)) else { return };
-    let Some(href) = cx.href.map_or_else(|| fd.data_url.clone(), |f| f(fd)) else { return };
+    let Some(id) = img.file_id.as_deref() else { return };
+    let Some(fd) = cx.files.get(id) else { return };
     let [_, _, w, h] = img.dest;
     let (uw, uh, ncx, ncy) = match (img.crop, img.natural_size) {
         (Some(c), Some([nw, nh])) => {
@@ -155,9 +162,32 @@ fn write_image(o: &mut String, img: &ImageItem, cx: &mut Ctx, ed: &ElementDispla
     };
     let cropped = img.crop.is_some();
     let symbol = if cropped { format!("image-crop-{}-{}", id_of(&fd.id), hash_string(&format!("{}x{}", js_number(uw), js_number(uh)))) } else { format!("image-{}", id_of(&fd.id)) };
-    if cx.symbols.insert(symbol.clone(), ()).is_none() {
+    if let std::collections::hash_map::Entry::Vacant(slot) = cx.symbols.entry(symbol.clone()) {
+        // A different crop may need its own symbol. Reuse the escaped URL already
+        // in defs rather than reading and base64-encoding the same file again.
         let (sw, sh) = if cropped { (js_number(uw), js_number(uh)) } else { ("100%".into(), "100%".into()) };
-        let _ = write!(cx.defs, r#"<symbol id="{symbol}"><image href="{}" preserveAspectRatio="none" width="{sw}" height="{sh}"></image></symbol>"#, esc(&href));
+        let prefix = format!(r#"<symbol id="{symbol}"><image href=""#);
+        match cx.hrefs.get(id) {
+            Some(None) => return,
+            Some(Some(range)) => {
+                cx.defs.push_str(&prefix);
+                cx.defs.extend_from_within(range.clone());
+            }
+            None => {
+                use std::borrow::Cow;
+                let href = match cx.href {
+                    Some(resolve) => resolve(fd).map(Cow::Owned),
+                    None => fd.data_url.as_deref().map(Cow::Borrowed),
+                };
+                let Some(url) = href else { cx.hrefs.insert(id.to_owned(), None); return };
+                cx.defs.push_str(&prefix);
+                let start = cx.defs.len();
+                push_escaped(cx.defs, &url);
+                cx.hrefs.insert(id.to_owned(), Some(start..cx.defs.len()));
+            }
+        }
+        slot.insert(());
+        let _ = write!(cx.defs, r#"" preserveAspectRatio="none" width="{sw}" height="{sh}"></image></symbol>"#);
     }
     let (rw, rh) = (w.round(), h.round());
     let mut attrs = String::new();
@@ -286,7 +316,7 @@ pub fn export_to_svg(elements: &[Element], files: &BTreeMap<String, FileData>, m
 
     let mut body = String::new();
     {
-        let mut cx = Ctx { background: canvas_color(&opts.background, opts.dark), opacity: 1., dark: opts.dark, ty: super::types::ElementType::Rectangle, files, href: opts.image_href, defs: &mut defs, symbols: &mut symbols };
+        let mut cx = Ctx { background: canvas_color(&opts.background, opts.dark), opacity: 1., dark: opts.dark, ty: super::types::ElementType::Rectangle, files, href: opts.image_href, defs: &mut defs, symbols: &mut symbols, hrefs: FxHashMap::default() };
         for ed in &list { write_element(&mut body, ed, offset, &mut cx); }
     }
 

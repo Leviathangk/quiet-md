@@ -44,9 +44,11 @@ fn annotate(doc: &mut Document, anchors: &Anchors, xml: &str) -> bool {
     let pages: Vec<_> = doc.get_pages().into_values().collect();
     if count != pages.len() { return false }
     let mut add = vec![vec![]; count];
-    for (range, url) in &anchors.links {
+    let aligned = text == anchors.text;
+    let mut actions = vec![None; anchors.links.len()];
+    for (index, (range, _)) in anchors.links.iter().enumerate() {
         let label = &anchors.text[range.clone()];
-        let start = if text == anchors.text { range.start } else {
+        let start = if aligned { range.start } else {
             let Some(i) = text.find(label) else { continue };
             if text.rfind(label) != Some(i) || anchors.text.rfind(label) != Some(range.start) || anchors.text.find(label) != Some(range.start) { continue }
             i
@@ -55,18 +57,23 @@ fn annotate(doc: &mut Document, anchors: &Anchors, xml: &str) -> bool {
         let part = &words[words.partition_point(|w| w.range.end <= start)..words.partition_point(|w| w.range.start < end)];
         // Never extend the click target into adjacent non-link text.
         if part.first().is_none_or(|w| w.range.start != start) || part.last().is_none_or(|w| w.range.end != end) { continue }
-        for w in part { add[w.page].push((w.rect, url)); }
+        for w in part { add[w.page].push((w.rect, index, part.len() > 1)); }
     }
     let mut changed = false;
     for (id, links) in pages.into_iter().zip(add) {
         // Preserve pages that already carry annotations, including indirect arrays.
         let Ok(page) = doc.get_dictionary(id) else { continue };
         if links.is_empty() || page.has(b"Annots") { continue }
-        let notes = links.into_iter().map(|(rect, url)| {
+        let notes = links.into_iter().map(|(rect, index, shared)| {
+            // One hit box per word, but only one copy of a long target even across pages.
+            let action = || dictionary! { "S" => "URI", "URI" => Object::string_literal(anchors.links[index].1.as_bytes()) };
+            let target = if shared {
+                Object::Reference(*actions[index].get_or_insert_with(|| doc.add_object(action())))
+            } else { Object::Dictionary(action()) };
             Object::Reference(doc.add_object(dictionary! {
                 "Type" => "Annot", "Subtype" => "Link", "Rect" => rect.map(Object::Real).to_vec(),
                 "Border" => vec![0.into(), 0.into(), 0.into()],
-                "A" => dictionary! { "S" => "URI", "URI" => Object::string_literal(url.as_bytes()) },
+                "A" => target,
             }))
         }).collect::<Vec<Object>>();
         if let Ok(page) = doc.get_dictionary_mut(id) { page.set("Annots", notes); changed = true; }
@@ -90,6 +97,36 @@ pub(super) fn restore(path: &Path, html: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_pdf_shares_long_link_across_pages_without_changing_target() {
+        let mut doc = Document::with_version("1.4");
+        let pages = doc.new_object_id();
+        let ids = [0, 1].map(|_| doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "MediaBox" => vec![0.into(),0.into(),300.into(),400.into()]
+        }));
+        doc.objects.insert(pages, dictionary! { "Type" => "Pages", "Kids" => ids.map(Object::Reference).to_vec(), "Count" => 2 }.into());
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", catalog);
+        let url = format!("https://example.org/a(b)?sig={}&next=%23%25+%E5%9B%BE#end", "ab".repeat(6000));
+        let html = format!(r#"<a href="{}">甲 &amp; 乙</a>"#, url.replace('&', "&amp;"));
+        let xml = r#"<doc><page height="400"><word xMin="10" yMin="20" xMax="20" yMax="30">甲</word>
+            <word xMin="25" yMin="20" xMax="35" yMax="30">&amp;</word></page>
+            <page height="400"><word xMin="10" yMin="20" xMax="20" yMax="30">乙</word></page></doc>"#;
+        assert!(annotate(&mut doc, &Anchors::read(&html), xml));
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        let back = Document::load_mem(&bytes).unwrap();
+        let mut actions = Vec::new();
+        for page in ids {
+            for note in back.get_page_annotations(page).unwrap() {
+                actions.push(note.get(b"A").unwrap().as_reference().unwrap());
+            }
+        }
+        assert_eq!(actions.len(), 3);
+        assert!(actions.iter().all(|id| *id == actions[0]));
+        assert_eq!(back.get_dictionary(actions[0]).unwrap().get(b"URI").unwrap().as_str().unwrap(), url.as_bytes());
+    }
 
     #[test]
     fn linux_pdf_restores_only_unambiguous_links_and_keeps_existing_annotations() {

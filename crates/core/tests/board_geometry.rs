@@ -419,6 +419,30 @@ mod board {
     }
 
     #[test]
+    fn svg_export_resolves_repeated_board_images_once_including_crops_and_misses() {
+        let scene = load_file(FIXTURE, &RestoreOpts::load()).unwrap();
+        let crop = ImageCrop { x: 1., y: 2., width: 8., height: 8., natural_width: 16., natural_height: 16. };
+        let els: Vec<_> = (0..64).map(|i| new_image_element(opts(i as f64 * 20., 0., 16., 16.), Some(ImageStatus::Saved),
+            Some("file1".into()), None, (i % 2 == 0).then_some(crop))).collect();
+        let calls = std::cell::Cell::new(0);
+        let resolve = |_: &FileData| {
+            calls.set(calls.get() + 1);
+            Some("https://example.org/x?a=1&b=2".to_owned())
+        };
+        let opts = SvgExportOpts { image_href: Some(&resolve), ..Default::default() };
+        let svg = export_to_svg(&els, &scene.files, &TestMeasure, &opts);
+        assert_eq!(calls.get(), 1);
+        assert_eq!(svg.matches("https://example.org/x?a=1&amp;b=2").count(), 2);
+        assert_eq!(svg.matches("<use href=").count(), 64);
+        calls.set(0);
+        let missing = |_: &FileData| { calls.set(calls.get() + 1); None };
+        let opts = SvgExportOpts { image_href: Some(&missing), ..Default::default() };
+        let svg = export_to_svg(&els, &scene.files, &TestMeasure, &opts);
+        assert_eq!(calls.get(), 1);
+        assert!(!svg.contains("<use href=") && !svg.contains("<symbol "));
+    }
+
+    #[test]
     fn svg_export_smoke() {
         let scene = load_file(FIXTURE, &RestoreOpts::load()).unwrap();
         let opts = SvgExportOpts { background: scene.app_state.view_background_color.clone(), ..Default::default() };

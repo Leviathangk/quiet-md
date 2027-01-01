@@ -50,7 +50,13 @@ impl Board {
     }
 
     /// `svg` with images read from the library at `root` (or their data URL).
-    pub fn svg_in(&self, root: &std::path::Path) -> String { self.svg(&ApproxMeasure, &|f| data_url_in(root, f)) }
+    pub fn svg_in(&self, root: &std::path::Path) -> String {
+        // Imported scenes can put a network URL in dataURL. Never let an
+        // inline SVG start a separate request outside the print image budget.
+        self.svg(&ApproxMeasure, &|f| data_url_in(root, f).filter(|u| {
+            u.trim_start().get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
+        }))
+    }
 
     /// The board as it leaves the library (a copy, an exported
     /// `.excalidraw`): each image file carries its picture as a data URL, as
@@ -244,6 +250,24 @@ mod tests {
         crate::vfs::write(root.join(".assets/plot.png"), b"plot").unwrap();
         let fallback = b.with_inline_files(&root, false);
         assert_eq!(data_url_bytes(fallback.files["file1"].data_url.as_deref().unwrap()).unwrap().0, b"plot");
+    }
+
+    #[test]
+    fn print_board_svg_never_loads_external_data_urls() {
+        let root = crate::vfs::TestDir::new("print-board-svg");
+        let mut b = Board::from_file(FIXTURE).unwrap();
+        assert!(b.svg_in(&root).contains(r#"<image href="data:image/png;base64,iVBORw0KGgo=""#));
+        for url in ["https://example.invalid/slow.png", "//example.invalid/slow.png", "slow.png"] {
+            b.files.get_mut("file1").unwrap().data_url = Some(url.into());
+            let scene = b.scene_json();
+            let board = Board::from_scene(&scene, 300.).unwrap();
+            assert!(!board.svg_in(&root).contains("<image href="));
+            assert_eq!(board.scene_json(), scene);
+        }
+        crate::vfs::create_dir_all(root.join(".assets")).unwrap();
+        crate::vfs::write(root.join(".assets/plot.png"), b"plot").unwrap();
+        b.files.get_mut("file1").unwrap().path = Some(".assets/plot.png".into());
+        assert!(b.svg_in(&root).contains("data:image/png;base64,cGxvdA=="));
     }
 
     #[test]
