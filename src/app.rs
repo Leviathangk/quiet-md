@@ -3089,7 +3089,6 @@ impl Workspace {
         }
         // sliding (`sidebar_slide`): how much of it shows
         let slide = self.slide_out(window);
-        let glass = if (self.sidebar_open || slide.is_some()) && !crate::theme::fullscreen() { self.sidebar_w(window) * slide.unwrap_or(1.) } else { 0. };
         // The pane keeps its minimum beside the sidebar: opening the sidebar in
         // a narrow window widens the window rather than squeezing the note, and
         // narrowing the window below that (half-screen snapping) hides the
@@ -3136,10 +3135,11 @@ impl Workspace {
         if !crate::sidebar::drawer_stays(&mut self.drawer_from, drawer && self.sidebar_open, &(self.view, self.current.clone())) && drawer { self.sidebar_open = false; }
         // A phone's drawer is always the documents': 设置 lists its sections on its own page.
         let slide = slide.map(|out| crate::sidebar_slide::shift(self.sidebar_open, out, self.sidebar_w(window)));
-        let notes = self.render_notes(window, cx);
-        // The glass runs on under 三栏's middle column, which lays its own wash over it (`three_pane`).
+        let notes = self.render_notes(slide, window, cx);
+        // Use the same rounded offset as the page, so the glass stops moving when the page does.
+        let glass = if self.sidebar_open { self.sidebar_w(window) } else { 0. } + slide.unwrap_or(0.);
         self.native_sidebar.sync(if crate::theme::fullscreen() { 0. } else { glass + self.notes.width }, window);
-        let notes_handle = self.render_notes_handle(window, cx);
+        let notes_handle = if slide.is_none() { self.render_notes_handle(window, cx) } else { None };
         let notes_drag = self.render_notes_drag(window, cx);
         let sidebar = if self.sidebar_open || slide.is_some() { Some(if matches!(self.view, View::Settings | View::Trash) && !drawer { self.render_settings_sidebar(window, cx) } else { self.render_sidebar(window, cx) }) } else { None };
         let sidebar = sidebar.map(|s| if inset_top + inset_bottom + inset_sidebar_l > 0. { div().flex_none().h_full().pt(px(inset_top)).when(inset_sidebar_l > 0., |d| d.pl(px(inset_sidebar_l))).pb(px(if keyboard > 0. { 0. } else { inset_bottom })).child(s).into_any_element() } else { s });
